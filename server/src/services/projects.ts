@@ -2,13 +2,14 @@
 import * as cheerio from 'cheerio';
 import { z } from 'zod';
 import type { SQLInputValue } from 'node:sqlite';
-import { all, daysAgo, get, id, insert, nowIso, parseJson, run, tx } from '../db/index.ts';
+import { all, daysAgo, get, getSetting, id, insert, nowIso, parseJson, run, setSetting, tx } from '../db/index.ts';
 import type {
   Competitor, EngineId, Project, ProjectInput, ProjectSuggestion, Prompt, PromptInput, PromptIntent, PromptTier, Schedule,
 } from '../../../shared/types.ts';
 import { normalizeDomain } from '../analysis/citations.ts';
 import { reanalyzeProject } from '../analysis/persist.ts';
 import { promptTemplatesFor } from '../data/prompt-templates.ts';
+import { SENTIMENT_LANGUAGES } from '../data/sentiment.ts';
 import { hasLlm, llmComplete } from '../lib/llm.ts';
 import { safeFetch } from '../lib/safe-fetch.ts';
 
@@ -352,6 +353,24 @@ export function backfillIngestTokens(): void {
   for (const { id: pid } of all<{ id: string }>('SELECT id FROM projects WHERE ingest_token IS NULL')) {
     run('UPDATE projects SET ingest_token = ? WHERE id = ? AND ingest_token IS NULL', [newIngestToken(), pid]);
   }
+}
+
+const SENTIMENT_LANGUAGES_SETTING = 'SENTIMENT_LANGUAGES';
+
+/**
+ * Re-scores the stored answers of projects whose language gained a sentiment lexicon since the last boot, so their
+ * history stops reading neutral without paying for a new check (idempotent; runs at startup).
+ */
+export function rescoreNewSentimentLanguages(): void {
+  const done = new Set((getSetting(SENTIMENT_LANGUAGES_SETTING) ?? 'en').split(','));
+  const added = SENTIMENT_LANGUAGES.filter((l) => !done.has(l));
+  if (!added.length) return;
+  for (const { id: pid, language } of all<{ id: string; language: string }>('SELECT id, language FROM projects')) {
+    if (!added.some((l) => language.toLowerCase().startsWith(l))) continue;
+    const project = getProject(pid);
+    if (project) reanalyzeProject(project);
+  }
+  setSetting(SENTIMENT_LANGUAGES_SETTING, SENTIMENT_LANGUAGES.join(','));
 }
 
 export function ingestTokenOf(projectId: string): string | null {

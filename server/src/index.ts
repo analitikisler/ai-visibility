@@ -23,7 +23,7 @@ import audit from './routes/audit.ts';
 import crawlers from './routes/crawlers.ts';
 import ingest from './routes/ingest.ts';
 import { startScheduler } from './services/scheduler.ts';
-import { backfillIngestTokens } from './services/projects.ts';
+import { backfillIngestTokens, rescoreNewSentimentLanguages } from './services/projects.ts';
 import { startIpVerification } from './crawlers/verify.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -128,6 +128,11 @@ if (existsSync(WEB_DIST)) {
 const server = serve({ fetch: app.fetch, port: PORT }, (info) => {
   console.log(`[server] listening on http://localhost:${info.port}`);
   backfillIngestTokens();
+  try {
+    rescoreNewSentimentLanguages();
+  } catch (err) {
+    console.error('[sentiment] could not re-score stored answers', err);
+  }
   startScheduler();
   startIpVerification();
 });

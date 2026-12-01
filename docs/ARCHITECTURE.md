@@ -55,7 +55,7 @@ Every feature works end-to-end in **simulated mode** and switches to **live mode
 - `server/src/services/projects.ts` → `getProject(id)`, `getProjectBySiteKey(key)`, `listProjects()`, `listCompetitors(projectId)`.
 - `server/src/services/monitor.ts` → `getOverview(projectId, {days, engine?, tier?})`, `getPromptStats(...)`, `getSources(...)` — also used by diagnose and the report.
 - `server/src/data/prompt-templates.ts` → `promptTemplatesFor({ brand, industry, description?, competitors, market? }) → PromptInput[]` (20–30 realistic buyer prompts with topic/tier/intent), used for heuristic suggestions and the demo seed.
-- `server/src/data/sentiment.ts` → `scoreSentiment(text) → number` (−1..1, lexicon-based with negation handling, tuned for product-review language).
+- `server/src/data/sentiment.ts` → `scoreSentiment(text, language?) → number` (−1..1, lexicon-based with negation handling, tuned for product-review language). Lexicons exist for English and Turkish (`sentiment-tr.ts`); answers in any other language score 0, so their sentiment reads neutral. A new language is a `LexiconPack` plus an entry in `SENTIMENT_LANGUAGES`.
 - DB helpers: `db, all, get, run, insert, tx, id, nowIso, dayOf, daysAgo, parseJson, getSetting, setSetting, secret` from `server/src/db/index.ts`.
 
 ## API (all under `/api`, JSON; types in `shared/types.ts`)

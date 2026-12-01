@@ -523,7 +523,7 @@ export const copy = {
         duplicate: 'You’ve already added this.',
       },
       stepper: { label: 'Setup steps', done: 'Done', current: 'Current step' },
-      languages: { en: 'English', de: 'German', fr: 'French', es: 'Spanish', pt: 'Portuguese', it: 'Italian', nl: 'Dutch', ja: 'Japanese' },
+      languages: { en: 'English', de: 'German', fr: 'French', es: 'Spanish', pt: 'Portuguese', it: 'Italian', nl: 'Dutch', ja: 'Japanese', tr: 'Turkish' },
       editor: {
         competitorNameRequired: 'Add a name, or remove this row.',
         removePrompt: 'Remove prompt',
