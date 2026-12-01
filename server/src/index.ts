@@ -9,11 +9,13 @@ import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 import { logger } from 'hono/logger';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { contentSecurityPolicy, inlineScripts } from '../../shared/csp.ts';
 
-import { db } from './db/index.ts';
+import { db, sealSecretSettings } from './db/index.ts';
 import settings from './routes/settings.ts';
 import projects from './routes/projects.ts';
 import runs from './routes/runs.ts';
@@ -23,12 +25,15 @@ import audit from './routes/audit.ts';
 import crawlers from './routes/crawlers.ts';
 import ingest from './routes/ingest.ts';
 import { startScheduler } from './services/scheduler.ts';
-import { backfillIngestTokens } from './services/projects.ts';
+import { startSentimentWorker } from './services/sentiment.ts';
+import { backfillIngestTokens, rescoreNewSentimentLanguages } from './services/projects.ts';
 import { startIpVerification } from './crawlers/verify.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 4400);
 const WEB_DIST = resolve(process.env.WEB_DIST ?? join(here, '../../web/dist'));
+
+sealSecretSettings();
 
 const app = new Hono();
 if (process.env.NODE_ENV !== 'production') app.use('/api/*', logger());
@@ -62,12 +67,31 @@ if (APP_USER && APP_PASSWORD) {
   });
 }
 
-// Workspace pages and API responses: no MIME sniffing, no framing by other sites (clickjacking).
+// The built app shell, re-read when the file changes (a rebuild is picked up without a restart), and the CSP that
+// allows its inline scripts by hash.
+const indexPath = join(WEB_DIST, 'index.html');
+let shell = { mtimeMs: -1, html: '', csp: contentSecurityPolicy([]) };
+function appShell(): typeof shell {
+  try {
+    const { mtimeMs } = statSync(indexPath);
+    if (mtimeMs !== shell.mtimeMs) {
+      const html = readFileSync(indexPath, 'utf8');
+      shell = { mtimeMs, html, csp: contentSecurityPolicy(inlineScripts(html).map((s) => createHash('sha256').update(s).digest('base64'))) };
+    }
+  } catch {
+    // No build yet, or it is being replaced: keep the last shell.
+  }
+  return shell;
+}
+
+// Workspace pages and API responses: no MIME sniffing, no framing by other sites (clickjacking), and a CSP that only
+// runs this app's own scripts.
 app.use('*', async (c, next) => {
   await next();
   if (isPublic(c.req.path)) return;
   c.header('x-content-type-options', 'nosniff');
   c.header('x-frame-options', 'SAMEORIGIN');
+  c.header('content-security-policy', appShell().csp);
 });
 
 // CSRF: browsers attach basic-auth credentials to cross-site requests, and "simple" POSTs (text/plain, forms) skip
@@ -121,14 +145,24 @@ app.onError((err, c) => {
 if (existsSync(WEB_DIST)) {
   const root = relative(process.cwd(), WEB_DIST);
   app.use('/*', serveStatic({ root }));
-  const indexHtml = readFileSync(join(WEB_DIST, 'index.html'), 'utf8');
-  app.get('*', (c) => (c.req.path.startsWith('/api/') ? c.json({ error: 'Not found' }, 404) : c.html(indexHtml)));
+  app.get('*', (c) => {
+    if (c.req.path.startsWith('/api/')) return c.json({ error: 'Not found' }, 404);
+    // A missing file (an old hashed asset after a deploy) is a 404, not the app shell with status 200.
+    if (/\.[a-z0-9]+$/i.test(c.req.path)) return c.text('Not found', 404);
+    return c.html(appShell().html);
+  });
 }
 
 const server = serve({ fetch: app.fetch, port: PORT }, (info) => {
   console.log(`[server] listening on http://localhost:${info.port}`);
   backfillIngestTokens();
+  try {
+    rescoreNewSentimentLanguages();
+  } catch (err) {
+    console.error('[sentiment] could not re-score stored answers', err);
+  }
   startScheduler();
+  startSentimentWorker();
   startIpVerification();
 });
 

@@ -22,6 +22,7 @@ import type {
   EngineId,
   EngineInfo,
   IntegrationInfo,
+  NotificationDelivery,
   Overview,
   Paged,
   Project,
@@ -37,6 +38,7 @@ import type {
   Report,
   Run,
   RunMode,
+  ProjectSentimentStatus,
   SettingsUpdate,
   SettingsView,
   SourcesView,
@@ -85,11 +87,14 @@ export function toQuery(params?: QueryParams): string {
 }
 
 const TIMEOUT_MS = 30_000;
+/** Audits, drafts, setup suggestions and log uploads wait on other sites or an engine, which the server allows well over 30s. */
+const SLOW_TIMEOUT_MS = 180_000;
 const UNREACHABLE = "Couldn't reach the ai visibility server. Check it's running, then try again.";
 
-async function request<T>(method: string, path: string, body?: unknown, opts: { text?: boolean; headers?: Record<string, string> } = {}): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, opts: { text?: boolean; headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<T> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const url = `/api${path}`;
   let res: Response;
   try {
@@ -104,7 +109,7 @@ async function request<T>(method: string, path: string, body?: unknown, opts: { 
     });
   } catch (e) {
     const aborted = e instanceof DOMException && e.name === 'AbortError';
-    throw new ApiError(aborted ? `The server took longer than ${TIMEOUT_MS / 1000}s to answer. Try again.` : UNREACHABLE, 0, path);
+    throw new ApiError(aborted ? `The server took longer than ${timeoutMs / 1000}s to answer. Try again.` : UNREACHABLE, 0, path);
   } finally {
     clearTimeout(timer);
   }
@@ -125,10 +130,10 @@ async function request<T>(method: string, path: string, body?: unknown, opts: { 
 
 export const http = {
   get: <T>(path: string, params?: QueryParams) => request<T>('GET', path + toQuery(params)),
-  post: <T>(path: string, body?: unknown, headers?: Record<string, string>) => request<T>('POST', path, body ?? {}, { headers }),
+  post: <T>(path: string, body?: unknown, headers?: Record<string, string>, timeoutMs?: number) => request<T>('POST', path, body ?? {}, { headers, timeoutMs }),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {}),
   del: <T = { ok: boolean }>(path: string) => request<T>('DELETE', path),
-  postText: <T>(path: string, text: string) => request<T>('POST', path, text, { text: true }),
+  postText: <T>(path: string, text: string, timeoutMs?: number) => request<T>('POST', path, text, { text: true, timeoutMs }),
 };
 
 // ============================================================================
@@ -141,7 +146,7 @@ export interface AggParams {
   engine?: EngineId;
   tier?: PromptTier;
 }
-/** `GET /projects/:id/responses` filters (the server doesn't take `days`/`tier` here). */
+/** `GET /projects/:id/responses` filters. */
 export interface ResponsesParams {
   engine?: EngineId;
   promptId?: string;
@@ -182,6 +187,10 @@ export interface LogUploadResult {
   botEvents: number;
   referralEvents: number;
   skipped: number;
+  /** AI hits that were already stored by an earlier upload (re-uploads are de-duplicated). */
+  duplicates: number;
+  /** Lines from ordinary visitors: neither an AI agent nor an AI referral. */
+  ignored: number;
 }
 
 const agg = (p?: AggParams): QueryParams => ({ days: p?.days, engine: p?.engine, tier: p?.tier });
@@ -194,6 +203,7 @@ export const api = {
   // settings & engines
   getSettings: () => http.get<SettingsView>('/settings'),
   updateSettings: (body: SettingsUpdate) => http.put<SettingsView>('/settings', body),
+  testNotification: () => http.post<NotificationDelivery>('/settings/notifications/test'),
   getEngines: () => http.get<EngineInfo[]>('/engines'),
   getUsage: (p?: { days?: number }) => http.get<UsageView>('/usage', { days: p?.days }),
 
@@ -203,8 +213,10 @@ export const api = {
   createProject: (body: ProjectInput) => http.post<Project>('/projects', body),
   updateProject: (id: string, body: Partial<ProjectInput>) => http.put<Project>(`/projects/${id}`, body),
   deleteProject: (id: string) => http.del(`/projects/${id}`),
-  suggestProject: (body: { name: string; domain: string; description?: string }) => http.post<ProjectSuggestion>('/projects/suggest', body),
+  suggestProject: (body: { name: string; domain: string; description?: string; market?: string; language?: string }) => http.post<ProjectSuggestion>('/projects/suggest', body, undefined, SLOW_TIMEOUT_MS),
   seedDemo: () => http.post<Project>('/demo/seed'),
+  getProjectSentiment: (id: string) => http.get<ProjectSentimentStatus>(`/projects/${id}/sentiment`),
+  rescoreProjectSentiment: (id: string) => http.post<ProjectSentimentStatus>(`/projects/${id}/sentiment/rescore`),
 
   // competitors
   listCompetitors: (projectId: string) => http.get<Competitor[]>(`/projects/${projectId}/competitors`),
@@ -245,18 +257,18 @@ export const api = {
   getResponse: (rid: string) => http.get<AiResponse>(`/responses/${rid}`),
 
   // diagnose / plan / act
-  // Diagnose and recommendations are computed over the project's recent history (no filters).
+  // Diagnose follows the selected period; recommendations use the server's default window (30 days).
   getDiagnosis: (projectId: string, p?: { days?: number }) => http.get<Diagnosis>(`/projects/${projectId}/diagnose`, { days: p?.days }),
   listRecommendations: (projectId: string) => http.get<Recommendation[]>(`/projects/${projectId}/recommendations`),
   updateRecommendation: (projectId: string, key: string, status: RecStatus) =>
     http.put<Recommendation>(`/projects/${projectId}/recommendations/${encodeURIComponent(key)}`, { status }),
   listDrafts: (projectId: string) => http.get<Draft[]>(`/projects/${projectId}/drafts`),
-  createDraft: (projectId: string, body: DraftRequest) => http.post<Draft>(`/projects/${projectId}/drafts`, body),
+  createDraft: (projectId: string, body: DraftRequest) => http.post<Draft>(`/projects/${projectId}/drafts`, body, undefined, SLOW_TIMEOUT_MS),
   updateDraft: (did: string, body: Partial<Pick<Draft, 'title' | 'body' | 'status'>>) => http.put<Draft>(`/drafts/${did}`, body),
   deleteDraft: (did: string) => http.del(`/drafts/${did}`),
 
   // audit
-  runAudit: (projectId: string, body: { url?: string } = {}) => http.post<AuditResult>(`/projects/${projectId}/audit`, body),
+  runAudit: (projectId: string, body: { url?: string } = {}) => http.post<AuditResult>(`/projects/${projectId}/audit`, body, undefined, SLOW_TIMEOUT_MS),
   getLatestAudit: (projectId: string) => http.get<AuditResult | null>(`/projects/${projectId}/audits/latest`),
   listAudits: (projectId: string) => http.get<AuditResult[]>(`/projects/${projectId}/audits`),
 
@@ -264,7 +276,7 @@ export const api = {
   getCrawlerOverview: (projectId: string, p?: { days?: number }) => http.get<CrawlerOverview>(`/projects/${projectId}/crawlers/overview`, { days: p?.days }),
   listBotEvents: (projectId: string, p?: BotEventsParams) => http.get<Paged<BotEvent>>(`/projects/${projectId}/crawlers/events`, { ...p }),
   getReferralOverview: (projectId: string, p?: { days?: number }) => http.get<ReferralOverview>(`/projects/${projectId}/referrals/overview`, { days: p?.days }),
-  uploadLogs: (projectId: string, log: string) => http.postText<LogUploadResult>(`/projects/${projectId}/logs`, log),
+  uploadLogs: (projectId: string, log: string) => http.postText<LogUploadResult>(`/projects/${projectId}/logs`, log, SLOW_TIMEOUT_MS),
   getIntegration: (projectId: string) => http.get<IntegrationInfo>(`/projects/${projectId}/integration`),
   listAgents: () => http.get<AiAgent[]>('/agents'),
 
@@ -293,6 +305,7 @@ export const qk = {
   project: (id: string) => ['p', id, 'detail'] as const,
   projectAll: (id: string) => ['p', id] as const,
   competitors: (id: string) => ['p', id, 'competitors'] as const,
+  sentiment: (id: string) => ['p', id, 'sentiment'] as const,
   prompts: (id: string) => ['p', id, 'prompts'] as const,
   runs: (id: string) => ['p', id, 'runs'] as const,
   run: (rid: string) => ['run', rid] as const,
@@ -342,8 +355,6 @@ export const useUsage = (days = 30, o?: Opts<UsageView>) =>
 export const useProjects = (o?: Opts<Project[]>) => useQuery({ queryKey: qk.projects, queryFn: api.listProjects, ...o });
 export const useProjectQuery = (id: string | undefined, o?: Opts<Project>) =>
   useQuery({ queryKey: qk.project(id ?? ''), queryFn: () => api.getProject(id!), enabled: !!id, ...o });
-export const useCompetitors = (id: string | undefined, o?: Opts<Competitor[]>) =>
-  useQuery({ queryKey: qk.competitors(id ?? ''), queryFn: () => api.listCompetitors(id!), enabled: !!id, ...o });
 export const usePrompts = (id: string | undefined, o?: Opts<Prompt[]>) =>
   useQuery({ queryKey: qk.prompts(id ?? ''), queryFn: () => api.listPrompts(id!), enabled: !!id, ...o });
 
@@ -463,8 +474,16 @@ export function useUpdateSettings() {
       void qc.invalidateQueries({ queryKey: qk.engines });
       // The monthly budget is part of the usage view.
       if (body.cost) void qc.invalidateQueries({ queryKey: qk.usageAll });
+      // Each project's sentiment card shows which scorer is on.
+      if (body.sentimentScorer) void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'p' && q.queryKey[2] === 'sentiment' });
     },
   });
+}
+
+/** Sends a test payload to the notification webhook; the result is also the settings' `lastDelivery`. */
+export function useTestNotification() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: api.testNotification, onSettled: () => void qc.invalidateQueries({ queryKey: qk.settings }) });
 }
 
 // ---- projects
@@ -502,6 +521,22 @@ export function useDeleteProject() {
 }
 
 export const useSuggestProject = () => useMutation({ mutationFn: api.suggestProject });
+
+/** Claude sentiment progress for a project; polls while answers are still waiting. */
+export const useProjectSentiment = (id: string) =>
+  useQuery({
+    queryKey: qk.sentiment(id),
+    queryFn: () => api.getProjectSentiment(id),
+    refetchInterval: (q) => ((q.state.data?.pending ?? 0) > 0 ? 4000 : false),
+  });
+
+export function useRescoreSentiment(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.rescoreProjectSentiment(id),
+    onSuccess: (data) => qc.setQueryData(qk.sentiment(id), data),
+  });
+}
 
 /** Creates the demo project; returns it so the caller can navigate to its overview. */
 export function useSeedDemo() {

@@ -4,12 +4,13 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { normalizeDomain } from '../analysis/citations.ts';
-import { ENGINE_IDS } from '../engines/catalog.ts';
+import { claudeSentiment, ENGINE_IDS } from '../engines/catalog.ts';
 import {
   addCompetitors, createProject, createPrompts, deleteCompetitor, deleteProject, deletePrompt, getProject, listCompetitors,
   listProjects, listPrompts, suggestProject, updateCompetitor, updateProject, updatePrompt,
 } from '../services/projects.ts';
 import { seedDemo } from '../services/seed.ts';
+import { projectSentimentStatus, queueProjectSentiment } from '../services/sentiment.ts';
 
 // ---------------------------------------------------------------- shared request helpers (used by Core's route modules)
 
@@ -55,7 +56,7 @@ const aliases = z.array(z.string().trim().min(1).max(120)).max(20);
 const CompetitorSchema = z.object({ name, domain: optionalDomain.optional(), aliases: aliases.optional() });
 const CompetitorPatchSchema = z.object({
   name: name.optional(), domain: optionalDomain.optional(), aliases: aliases.optional(),
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a hex color like #e5560f').optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a hex color like #584687').optional(),
 });
 const PromptSchema = z.object({
   text: z.string().trim().min(3).max(500),
@@ -82,7 +83,10 @@ const ProjectSchema = z.object({
   prompts: z.array(PromptSchema).max(200).optional(),
 });
 const ProjectPatchSchema = z.object(ProjectFields).partial();
-const SuggestSchema = z.object({ name, domain, description: z.string().max(2000).optional() });
+const SuggestSchema = z.object({
+  name, domain, description: z.string().max(2000).optional(),
+  market: z.string().trim().max(40).optional(), language: z.string().trim().max(10).optional(),
+});
 
 function projectOr404(id: string) {
   const p = getProject(id);
@@ -153,6 +157,16 @@ app.put('/prompts/:pid', async (c) => {
 app.delete('/prompts/:pid', (c) => {
   if (!deletePrompt(c.req.param('pid'))) throw notFound('Prompt');
   return c.json({ ok: true });
+});
+
+// Claude-scored sentiment for this project: how many answers it has rated, and re-scoring the ones it has not.
+app.get('/projects/:id/sentiment', (c) => c.json(projectSentimentStatus(projectOr404(c.req.param('id')).id)));
+
+app.post('/projects/:id/sentiment/rescore', (c) => {
+  const p = projectOr404(c.req.param('id'));
+  if (!claudeSentiment()) throw new HTTPException(409, { message: 'Turn on Claude sentiment scoring in Workspace settings first (it needs an Anthropic API key)' });
+  queueProjectSentiment(p.id);
+  return c.json(projectSentimentStatus(p.id));
 });
 
 app.post('/demo/seed', (c) => c.json(seedDemo(), 201));

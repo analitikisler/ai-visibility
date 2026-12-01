@@ -1,4 +1,4 @@
-// Number, date and delta formatting per brand/retired/overt/BRAND.md §4 "Writing metrics".
+// Number, date and delta formatting (the app's one way of writing metrics).
 // Every formatter returns '—' for null/undefined/NaN so callers never print "0" for missing data.
 import type { SentimentLabel } from '@shared/types';
 
@@ -83,13 +83,6 @@ export function sentimentLabel(raw: number | null | undefined): SentimentLabel |
 
 export const SENTIMENT_NAMES: Record<SentimentLabel, string> = { positive: 'Positive', neutral: 'Neutral', negative: 'Negative' };
 
-/** `{ score: 72, label: 'positive', text: '72 · Positive' }` from raw −1..1. */
-export function sentiment(raw: number | null | undefined): { score: number | null; label: SentimentLabel | null; text: string } {
-  const s = sentimentScore(raw);
-  const label = sentimentLabelFromScore(s);
-  return { score: s, label, text: s == null || !label ? DASH : `${s} · ${SENTIMENT_NAMES[label]}` };
-}
-
 /** Rounded percentage points with a correct unit (`1 pt`, `6 pts`); sign is the caller's job. */
 export function points(n: number): string {
   const v = Math.round(Math.abs(n));
@@ -155,11 +148,6 @@ export function dayLabel(day: string | null | undefined, opts: { year?: boolean 
   return (opts.year ? MONTH_DAY_YEAR : MONTH_DAY).format(d);
 }
 
-/** `Oct 14 – Oct 20` from two 'YYYY-MM-DD' days. */
-export function dayRange(from: string, to: string): string {
-  return `${dayLabel(from)} – ${dayLabel(to)}`;
-}
-
 /** ISO → `Oct 14` (adds the year when not the current year). */
 export function date(iso: string | null | undefined): string {
   if (!iso) return DASH;
@@ -190,11 +178,6 @@ export function relativeTime(iso: string | null | undefined, now: number = Date.
   const d = Math.round(h / 24);
   if (d < 7) return `${d}d ago`;
   return date(iso);
-}
-
-/** `Last 30 days`. */
-export function rangeLabel(days: number): string {
-  return days === 1 ? 'Last 24 hours' : `Last ${days} days`;
 }
 
 /** Milliseconds → `840 ms` / `2.4 s`. */

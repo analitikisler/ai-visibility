@@ -4,6 +4,7 @@ import { all, daysAgo, get } from '../db/index.ts';
 import { sourceDomainsFor } from '../data/sources.ts';
 import { ensureAudit } from '../audit/index.ts';
 import { AI_CATEGORIES } from '../crawlers/catalog.ts';
+import { ENGINES } from '../engines/catalog.ts';
 import type { AuditResult, Diagnosis, DriverId, DriverScore, EngineId, Project, PromptIntent, PromptTier } from '../../../shared/types.ts';
 
 export interface PromptRow { id: string; text: string; topic: string; tier: PromptTier; intent: PromptIntent }
@@ -24,7 +25,7 @@ export interface InsightData {
   domainWeight: (domain: string) => number; // 0..1 authority of a third-party domain
 }
 
-export const ENGINE_NAMES: Record<EngineId, string> = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', perplexity: 'Perplexity', grok: 'Grok', deepseek: 'DeepSeek' };
+export const ENGINE_NAMES = Object.fromEntries(ENGINES.map((e) => [e.id, e.name])) as Record<EngineId, string>;
 
 export const DRIVER_NAMES: Record<DriverId, string> = {
   content_coverage: 'Content coverage',
@@ -50,7 +51,7 @@ export function nameMatcher(e: Pick<Entity, 'name' | 'aliases'>): RegExp | null 
   return new RegExp(`(?<![\\p{L}\\p{N}])(?:${alt})(?![\\p{L}\\p{N}])`, 'iu');
 }
 
-// ---------- copy formatting (brand/retired/overt/BRAND.md §4 "Writing metrics"; mirrors web/src/lib/format.ts) ----------
+// ---------- copy formatting (mirrors web/src/lib/format.ts) ----------
 
 export const MINUS = '\u2212';
 /** Percent from a 0..1 ratio: no decimal at ≥10%, one decimal below (`38%`, `7.9%`, `0%`), like the Sources page. */
@@ -218,7 +219,7 @@ export interface TechFacts {
 function technical(project: Project, days: number): TechFacts {
   const audit = ensureAudit(project);
   const robotsUnknown = audit?.checks.find((c) => c.id === 'robots_ai_search')?.status === 'info';
-  const search = robotsUnknown ? [] : (audit?.robots.agents ?? []).filter((a) => a.category === 'search' || a.category === 'user_fetch');
+  const search = robotsUnknown ? [] : (audit?.robots.agents ?? []).filter((a) => a.category === 'search' || a.category === 'user_fetch' || a.category === 'agent');
   const blocked = search.filter((a) => a.allowed === 'blocked').map((a) => a.agentName);
   const partial = search.filter((a) => a.allowed === 'partial').length;
   // Unverifiable access counts as none: if the audit couldn't read the site, neither can crawlers.
@@ -324,7 +325,7 @@ export function computeDiagnosis(project: Project, days = 30): DiagnosisContext 
       };
     }
     if (noData) {
-      return { ...base, explanation: `No AI answers were collected in the last ${days} days, so this driver can't be measured yet.`, evidence: ['Run monitoring on your prompts to collect answers'] };
+      return { ...base, explanation: `No AI answers were collected in the last ${days} days, so this driver can't be measured yet.`, evidence: ['Run a check on your prompts to collect answers'] };
     }
     const L = lead?.d;
     const Ln = lead?.name ?? '';

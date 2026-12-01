@@ -2,15 +2,18 @@
 import * as cheerio from 'cheerio';
 import { z } from 'zod';
 import type { SQLInputValue } from 'node:sqlite';
-import { all, daysAgo, get, id, insert, nowIso, parseJson, run, tx } from '../db/index.ts';
+import { all, daysAgo, get, getSetting, id, insert, nowIso, parseJson, run, setSetting, tx } from '../db/index.ts';
 import type {
   Competitor, EngineId, Project, ProjectInput, ProjectSuggestion, Prompt, PromptInput, PromptIntent, PromptTier, Schedule,
 } from '../../../shared/types.ts';
 import { normalizeDomain } from '../analysis/citations.ts';
 import { reanalyzeProject } from '../analysis/persist.ts';
 import { promptTemplatesFor } from '../data/prompt-templates.ts';
+import { SENTIMENT_LANGUAGES } from '../data/sentiment.ts';
+import { countryOf, languageName } from '../engines/shared.ts';
 import { hasLlm, llmComplete } from '../lib/llm.ts';
 import { safeFetch } from '../lib/safe-fetch.ts';
+import { recordEvent } from './events.ts';
 
 interface ProjectRow {
   id: string; name: string; domain: string; aliases_json: string; description: string; industry: string;
@@ -20,10 +23,29 @@ interface ProjectRow {
 interface CompetitorRow { id: string; project_id: string; name: string; domain: string; aliases_json: string; color: string }
 interface PromptRow { id: string; project_id: string; text: string; topic: string; tier: string; intent: string; active: number; created_at: string }
 
-/** Chart colors mirror brand/tokens.json (light values): chart-1 is the brand, competitors take chart-2… in order.
- *  The web maps these hexes to theme tokens (web/src/lib/colors.ts). */
-export const BRAND_COLOR = '#1161bb';
-const COMPETITOR_COLORS = ['#e5560f', '#cf4fb9', '#009068', '#8658e1', '#9f7100', '#0794b0', '#818c01', '#646d7e'];
+/** Chart slot keys: the Çini kit's light categorical colours (web/src/cini/tokens.json). cat-1 is the brand, competitors
+ *  take cat-2…6 in order, then the muted "other". The web maps these hexes to theme tokens (web/src/lib/colors.ts). */
+export const BRAND_COLOR = '#c45e3d';
+const COMPETITOR_COLORS = ['#584687', '#778536', '#245289', '#5a9354', '#77396b', '#5b5551'];
+
+/** Every competitor carries one of the kit keys above. Any other stored colour is reassigned once, at startup, to the
+ *  first key its project isn't using yet, in the order the competitors were added. */
+function normalizeCompetitorColors(): void {
+  const kit = new Set(COMPETITOR_COLORS);
+  const rows = all<{ id: string; project_id: string; color: string }>('SELECT id, project_id, color FROM competitors ORDER BY project_id, created_at, name');
+  const used = new Map<string, Set<string>>();
+  for (const r of rows) if (kit.has(r.color)) (used.get(r.project_id) ?? used.set(r.project_id, new Set()).get(r.project_id)!).add(r.color);
+  tx(() => {
+    for (const r of rows) {
+      if (!r.color || kit.has(r.color)) continue;
+      const taken = used.get(r.project_id) ?? used.set(r.project_id, new Set()).get(r.project_id)!;
+      const color = COMPETITOR_COLORS.find((c) => !taken.has(c)) ?? COMPETITOR_COLORS[COMPETITOR_COLORS.length - 1]!;
+      taken.add(color);
+      run('UPDATE competitors SET color = ? WHERE id = ?', [color, r.id]);
+    }
+  });
+}
+normalizeCompetitorColors();
 export const DEFAULT_ENGINES: EngineId[] = ['chatgpt', 'claude', 'gemini', 'perplexity'];
 
 export function toCompetitor(r: CompetitorRow): Competitor {
@@ -47,11 +69,6 @@ function toProject(r: ProjectRow): Project {
 
 export function getProject(id: string): Project | null {
   const row = get<ProjectRow>('SELECT * FROM projects WHERE id = ?', [id]);
-  return row ? toProject(row) : null;
-}
-
-export function getProjectBySiteKey(siteKey: string): Project | null {
-  const row = get<ProjectRow>('SELECT * FROM projects WHERE site_key = ?', [siteKey]);
   return row ? toProject(row) : null;
 }
 
@@ -124,6 +141,9 @@ export function updateProject(pid: string, patch: ProjectPatch): Project | null 
     run(`UPDATE projects SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, [...keys.map((k) => sets[k]!), nowIso(), pid]);
   }
   const after = getProject(pid)!;
+  // Engines and market change what is asked, so scores before and after aren't like for like.
+  if (after.engines.join('|') !== before.engines.join('|')) recordEvent(pid, 'tracking_changed', `Engines changed: ${after.engines.join(', ')}`);
+  if (after.market !== before.market) recordEvent(pid, 'tracking_changed', `Market changed to ${after.market}`);
   const entitiesChanged = after.name !== before.name || after.domain !== before.domain || after.aliases.join('|') !== before.aliases.join('|');
   if (entitiesChanged) reanalyzeProject(after);
   return after;
@@ -155,6 +175,7 @@ function insertCompetitors(pid: string, list: CompetitorInput[], createdAt: stri
 
 export function addCompetitors(pid: string, list: CompetitorInput[]): Competitor[] {
   const ids = tx(() => insertCompetitors(pid, list, nowIso()));
+  if (ids.length) recordEvent(pid, 'competitor_added', ids.length === 1 ? `Competitor added: ${list[0]!.name.trim()}` : `${ids.length} competitors added`);
   reanalyzeProject(getProject(pid)!);
   return listCompetitors(pid).filter((c) => ids.includes(c.id));
 }
@@ -185,6 +206,7 @@ export function deleteCompetitor(cid: string): boolean {
   const c = getCompetitor(cid);
   if (!c) return false;
   run('DELETE FROM competitors WHERE id = ?', [cid]);
+  recordEvent(c.projectId, 'competitor_removed', `Competitor removed: ${c.name}`);
   reanalyzeProject(getProject(c.projectId)!);
   return true;
 }
@@ -227,6 +249,8 @@ function insertPrompts(pid: string, inputs: PromptInput[], createdAt: string): s
 
 export function createPrompts(pid: string, inputs: PromptInput[]): Prompt[] {
   const ids = tx(() => insertPrompts(pid, inputs, nowIso()));
+  // The prompt set is the denominator of every score: adding or removing prompts moves it on its own.
+  if (ids.length) recordEvent(pid, 'prompts_changed', ids.length === 1 ? '1 prompt added' : `${ids.length} prompts added`);
   return listPrompts(pid).filter((p) => ids.includes(p.id));
 }
 
@@ -237,11 +261,16 @@ export function updatePrompt(promptId: string, patch: Partial<PromptInput>): Pro
     patch.text?.trim() || p.text, patch.topic ?? p.topic, patch.tier ?? p.tier, patch.intent ?? p.intent,
     (patch.active ?? p.active) ? 1 : 0, promptId,
   ]);
+  if (patch.active !== undefined && patch.active !== p.active) recordEvent(p.projectId, 'prompts_changed', patch.active ? 'Prompt resumed' : 'Prompt paused');
   return getPrompt(promptId);
 }
 
 export function deletePrompt(promptId: string): boolean {
-  return Number(run('DELETE FROM prompts WHERE id = ?', [promptId]).changes) > 0;
+  const p = getPrompt(promptId);
+  if (!p) return false;
+  run('DELETE FROM prompts WHERE id = ?', [promptId]);
+  recordEvent(p.projectId, 'prompts_changed', 'Prompt removed');
+  return true;
 }
 
 // ---------------------------------------------------------------- suggestions
@@ -296,7 +325,10 @@ const LlmSuggestion = z.object({
   })).default([]),
 });
 
-async function suggestWithLlm(name: string, domain: string, description?: string): Promise<ProjectSuggestion | null> {
+async function suggestWithLlm(name: string, domain: string, description?: string, locale: { market?: string; language?: string } = {}): Promise<ProjectSuggestion | null> {
+  const lang = languageName(locale.language);
+  const code = countryOf(locale.market);
+  const place = code && code !== 'US' ? new Intl.DisplayNames(['en'], { type: 'region' }).of(code) : undefined;
   const res = await llmComplete({
     purpose: 'suggest',
     system: 'You are a B2B market analyst setting up AI-search visibility tracking for a company. Reply with a single JSON object and nothing else.',
@@ -308,6 +340,8 @@ async function suggestWithLlm(name: string, domain: string, description?: string
       '"prompts" (20 realistic questions buyers ask AI assistants when researching this category, as {"text","topic","tier","intent"};',
       'tier is "must_win" | "core" | "foundational"; intent is "discovery" | "comparison" | "alternatives" | "how_to" | "branded";',
       'mostly unbranded, include 3 comparisons naming competitors and 2 branded questions).',
+      lang && lang !== 'English' ? `Write "description", "topic" and every prompt "text" in ${lang}, the way buyers would type them.` : '',
+      place ? `The buyers are in ${place}: suggest competitors that sell there and questions they would ask.` : '',
     ].filter(Boolean).join('\n'),
     json: true,
     maxTokens: 3000,
@@ -324,10 +358,10 @@ async function suggestWithLlm(name: string, domain: string, description?: string
 }
 
 /** Setup suggestions for a new project: LLM when an engine is live, else homepage metadata + prompt templates. */
-export async function suggestProject(input: { name: string; domain: string; description?: string }): Promise<ProjectSuggestion> {
+export async function suggestProject(input: { name: string; domain: string; description?: string; market?: string; language?: string }): Promise<ProjectSuggestion> {
   const domain = normalizeDomain(input.domain);
   if (hasLlm()) {
-    const s = await suggestWithLlm(input.name, domain, input.description);
+    const s = await suggestWithLlm(input.name, domain, input.description, { market: input.market, language: input.language });
     if (s) return s;
   }
   const page = await fetchHomepage(domain);
@@ -352,6 +386,24 @@ export function backfillIngestTokens(): void {
   for (const { id: pid } of all<{ id: string }>('SELECT id FROM projects WHERE ingest_token IS NULL')) {
     run('UPDATE projects SET ingest_token = ? WHERE id = ? AND ingest_token IS NULL', [newIngestToken(), pid]);
   }
+}
+
+const SENTIMENT_LANGUAGES_SETTING = 'SENTIMENT_LANGUAGES';
+
+/**
+ * Re-scores the stored answers of projects whose language gained a sentiment lexicon since the last boot, so their
+ * history stops reading neutral without paying for a new check (idempotent; runs at startup).
+ */
+export function rescoreNewSentimentLanguages(): void {
+  const done = new Set((getSetting(SENTIMENT_LANGUAGES_SETTING) ?? 'en').split(','));
+  const added = SENTIMENT_LANGUAGES.filter((l) => !done.has(l));
+  if (!added.length) return;
+  for (const { id: pid, language } of all<{ id: string; language: string }>('SELECT id, language FROM projects')) {
+    if (!added.some((l) => language.toLowerCase().startsWith(l))) continue;
+    const project = getProject(pid);
+    if (project) reanalyzeProject(project);
+  }
+  setSetting(SENTIMENT_LANGUAGES_SETTING, SENTIMENT_LANGUAGES.join(','));
 }
 
 export function ingestTokenOf(projectId: string): string | null {

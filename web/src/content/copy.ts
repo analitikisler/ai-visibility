@@ -1,11 +1,11 @@
 // ============================================================================
 // ai visibility UI copy. Readable version: brand/COPY.md.
-// Voice: brand/ai/BRAND.md §11 (the ai tool family guide).
+// Voice: BRAND.md v1.1 (see brand/README.md) §11 (the ai tool family guide).
 //
 // - Plain strings only. `{name}` placeholders are filled with `fmt()`.
 // - Enum maps (labels.*, glossary.tiers, glossary.drivers, …) are keyed by the exact
 //   values in shared/types.ts, so `copy.labels.tier[prompt.tier]` type-checks.
-// - Numbers are formatted by the caller (brand/retired/overt/BRAND.md §4 "Writing metrics") before they
+// - Numbers are formatted by the caller before they
 //   go into a template: pass "38%", "+6 pts", "#2.4", never raw ratios.
 // ============================================================================
 
@@ -22,13 +22,6 @@ export function fmt(template: string, vars: Vars = {}): string {
 /** Pick the singular or plural form, then fill it. `{count}` is always available. */
 export function plural(count: number, forms: { readonly one: string; readonly other: string }, vars: Vars = {}): string {
   return fmt(count === 1 ? forms.one : forms.other, { count, ...vars });
-}
-
-/** 1 → "1st", 2 → "2nd", 11 → "11th". For single-answer positions (averages use "#2.4"). */
-export function ordinal(n: number): string {
-  const r100 = n % 100;
-  const suffix = r100 >= 11 && r100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
-  return `${n}${suffix}`;
 }
 
 export const copy = {
@@ -228,6 +221,8 @@ export const copy = {
     tier: { label: 'Tier', all: 'All tiers' },
     intent: { label: 'Intent', all: 'All intents' },
     vsPrior: 'vs prior {days} days',
+    margin: '±{margin}',
+    withinMargin: 'Change is within the margin (±{margin})',
     noPrior: 'No prior period to compare',
   },
 
@@ -438,11 +433,11 @@ export const copy = {
         market: {
           label: 'Market',
           placeholder: 'United States',
-          help: 'Where your buyers are. Prompts and answers are scoped to this market.',
+          help: 'Where your buyers are: a country name or code, like Germany or DE. Every engine is told the question comes from there.',
         },
         language: {
           label: 'Language',
-          help: 'The language prompts are asked and answers are read in.',
+          help: 'The language your prompts are written in. Suggested prompts and drafts are written in it too.',
         },
         competitorName: { label: 'Competitor name', placeholder: 'Globex' },
         competitorDomain: { label: 'Website', placeholder: 'globex.com' },
@@ -489,7 +484,7 @@ export const copy = {
         add: 'Add competitor',
         remove: 'Remove {name}',
         empty: 'No competitors yet. Add the brands buyers compare you with.',
-        limitNote: 'Charts show up to 7 competitors. Any more are grouped as Other.',
+        limitNote: 'Charts show up to 5 competitors. Any more are grouped as Other.',
       },
       prompts: {
         add: 'Add prompt',
@@ -523,7 +518,7 @@ export const copy = {
         duplicate: 'You’ve already added this.',
       },
       stepper: { label: 'Setup steps', done: 'Done', current: 'Current step' },
-      languages: { en: 'English', de: 'German', fr: 'French', es: 'Spanish', pt: 'Portuguese', it: 'Italian', nl: 'Dutch', ja: 'Japanese' },
+      languages: { en: 'English', tr: 'Turkish', de: 'German', fr: 'French', es: 'Spanish', pt: 'Portuguese', it: 'Italian', nl: 'Dutch', ja: 'Japanese' },
       editor: {
         competitorNameRequired: 'Add a name, or remove this row.',
         removePrompt: 'Remove prompt',
@@ -552,6 +547,10 @@ export const copy = {
         title: 'No answers yet',
         body: 'Run your first check to see where ChatGPT, Claude and Gemini mention you.',
         cta: 'Run check',
+      },
+      quiet: {
+        title: 'No answers for these filters',
+        body: 'No answers were collected for this period and engine. Choose a longer period or another engine, or run a new check.',
       },
       sections: {
         kpis: 'Key numbers',
@@ -582,6 +581,7 @@ export const copy = {
       },
       insights: {
         behind: 'You appear in {visibility} of answers. {leader} leads at {leaderVisibility}.',
+        alone: 'You appear in {visibility} of answers.',
         leading: 'You appear in {visibility} of answers and lead. {runnerUp} is next at {runnerUpVisibility}.',
         bestEngine: 'Strongest on {engine} ({visibility}). Weakest on {weakEngine} ({weakVisibility}).',
         notMentioned: '{engine} hasn’t mentioned you in this period.',
@@ -595,6 +595,11 @@ export const copy = {
       },
       viewAll: 'View all',
       smoothing: { label: 'Smoothing', daily: 'Daily', rolling: '7-day avg' },
+      changes: {
+        title: 'What changed in this period',
+        help: 'Dashed lines on the chart mark these days. Read a move in the score against what was done around it.',
+        more: { one: '1 earlier change', other: '{count} earlier changes' },
+      },
     },
 
     prompts: {
@@ -747,7 +752,7 @@ export const copy = {
       },
       colorNote: 'Each competitor keeps its color on every chart.',
       otherBucket: 'Other',
-      otherNote: 'Charts show your top 7 competitors by share of voice. The rest are grouped as Other.',
+      otherNote: 'Charts show your top 5 competitors by share of voice. The rest are grouped as Other.',
       sovBody: 'Each brand’s part of all tracked mentions, day by day.',
       manage: {
         nameRequired: 'Add the competitor’s name.',
@@ -865,6 +870,8 @@ export const copy = {
         citations: 'Sources cited',
         noCitations: 'This answer didn’t cite any sources.',
         model: 'Model',
+        analysis: 'Brands and sentiment',
+        analysisBy: { rules: 'Matched by name', model: 'Checked by the analysis engine' },
         latency: 'Response time',
         collected: 'Collected {time}',
         legend: 'Highlighted: you. Underlined: competitors.',
@@ -1005,6 +1012,13 @@ export const copy = {
         body: 'Try another category or impact level, or clear the filters.',
         cta: 'Clear filters',
       },
+      outcome: {
+        prompts: 'Marked done {date}. Visibility on its prompts: {before} before, {after} since ({answers} answers).',
+        all: 'Marked done {date}. Visibility across all prompts: {before} before, {after} since ({answers} answers).',
+        inconclusive: 'Too few answers since then, or a change inside the margin of error. Check again after more checks.',
+        noBaseline: 'Marked done {date}. No answers from the two weeks before to compare with.',
+        caveat: 'Other changes in the same weeks also move this number.',
+      },
       draftsBody: 'Everything the agent has drafted. Approve a draft, then copy or download it and ship it yourself.',
       draftsWrittenBy: 'Written by',
       drawer: {
@@ -1033,6 +1047,10 @@ export const copy = {
         title: 'No AI crawlers seen yet',
         body: 'Install the snippet or upload a server log to start counting visits.',
         cta: 'Set up tracking',
+      },
+      quiet: {
+        title: 'No AI crawler visits in this period',
+        body: 'Tracking is connected. The last event arrived {when}. Choose a longer period to see earlier visits.',
       },
       kpis: {
         visits: 'AI crawler visits',
@@ -1114,6 +1132,7 @@ export const copy = {
         reading: 'Reading log…',
         result: 'Read {parsed} lines · AI crawler visits: {bots} · AI referrals: {referrals} · Skipped: {skipped}',
         nothingFound: 'No AI agent or AI referral hits in that log.',
+        alreadyImported: 'Nothing new. All {duplicates} AI hits in that log were imported before.',
         chooseFile: 'Choose file',
         orPaste: 'or paste lines below',
         sample: 'Use sample lines',
@@ -1141,6 +1160,10 @@ export const copy = {
         title: 'No AI referrals yet',
         body: 'Add the tracking script to count visitors arriving from ChatGPT, Perplexity, Gemini and other assistants.',
         cta: 'Get tracking script',
+      },
+      quiet: {
+        title: 'No visits from AI assistants in this period',
+        body: 'Tracking is connected. The last event arrived {when}. Choose a longer period to see earlier visits.',
       },
       kpis: {
         visits: 'AI referral visits',
@@ -1246,6 +1269,10 @@ export const copy = {
         title: 'No report yet',
         body: 'Reports need at least one completed check. Run one, then come back for your brief.',
         cta: 'Run check',
+      },
+      quiet: {
+        title: 'No answers in this period',
+        body: 'No answers were collected in this period. Choose a longer one, or run a new check.',
       },
       period: {
         label: 'Period',
@@ -1359,6 +1386,7 @@ export const copy = {
         engines: 'Engines',
         schedule: 'Schedule',
         tracking: 'Tracking',
+        sentiment: 'Sentiment scoring',
         danger: 'Delete project',
       },
       enginesHelp: 'Engines without an API key run in simulated mode. Keys live in Workspace settings.',
@@ -1370,6 +1398,24 @@ export const copy = {
       unsaved: 'You have unsaved changes.',
       discard: 'Discard changes',
       competitorsBody: 'Changes re-read past answers, so history updates too.',
+      sentiment: {
+        offBody: 'Mentions are rated with the built-in word lists, which cover English and Turkish. Claude can rate answers in any language.',
+        offLink: 'Turn on Claude scoring',
+        noKeyBody: 'Claude scoring is on, but there is no Anthropic API key yet, so the word lists are still doing the rating.',
+        noKeyLink: 'Add the key',
+        onBody: 'Claude rates each new live answer. Past answers are rated when you ask.',
+        scored: 'Rated by Claude',
+        pending: 'Waiting',
+        unscored: 'Word lists only',
+        rescore: { one: 'Rate 1 past answer', other: 'Rate {count} past answers' },
+        estimate: 'About {cost} at list prices, counted in the monthly budget.',
+        estimateSmall: 'Less than $0.01 at list prices.',
+        working: { one: 'Rating 1 answer…', other: 'Rating {count} answers…' },
+        queued: { one: '1 answer queued for Claude.', other: '{count} answers queued for Claude.' },
+        none: 'No live answers to rate yet.',
+        allDone: 'Every answer is rated by Claude.',
+        failed: 'Could not queue the answers',
+      },
     },
 
     workspaceSettings: {
@@ -1386,7 +1432,33 @@ export const copy = {
         models: 'Models',
         modelsBody: 'Override the model used for live checks. Leave blank for the default.',
         analysis: 'Analysis engine',
-        analysisBody: 'Writes prompt suggestions and agent drafts. Defaults to the first live engine.',
+        analysisBody: 'Writes prompt suggestions and agent drafts, and can check brands and sentiment in answers. Defaults to the first live engine.',
+        notifications: 'Notifications',
+        notificationsBody: 'ai visibility posts a JSON message to one webhook when something needs attention.',
+        sentiment: 'Sentiment scoring',
+        sentimentBody: 'How each mention is rated positive, neutral or negative.',
+      },
+      notifications: {
+        urlLabel: 'Webhook URL',
+        urlHint: 'A public https address that accepts a JSON POST. Leave empty to turn notifications off.',
+        urlSet: 'Set to {url}. Paste a new address to replace it.',
+        save: 'Save webhook',
+        remove: 'Remove',
+        saved: 'Webhook saved.',
+        removed: 'Webhook removed. Notifications are off.',
+        test: 'Send test',
+        testOk: 'The webhook accepted the test message.',
+        testFailed: 'The test message wasn’t delivered',
+        eventsLabel: 'Send a message when',
+        events: {
+          visibility_drop: { label: 'Visibility drops', description: 'At least 5 points below the week before, outside the margin of error. Once a week per project at most.' },
+          check_failed: { label: 'A check fails', description: 'No engine returned an answer.' },
+          new_agent: { label: 'A new AI agent appears', description: 'An agent fetches your site for the first time, after the first two days of tracking.' },
+          budget_reached: { label: 'The monthly budget is reached', description: 'Live checks pause. Once a month.' },
+        },
+        eventsSaved: 'Notification choices saved.',
+        lastOk: 'Last message delivered {when}.',
+        lastFailed: 'Last message failed {when}: {error}',
       },
       key: {
         label: '{vendor} API key',
@@ -1412,6 +1484,12 @@ export const copy = {
       analysis: {
         none: 'None: suggestions and drafts use templates',
         current: '{engine} is writing suggestions and drafts.',
+        checkLabel: 'Check brands and sentiment in answers',
+        checkDescription:
+          'Each live answer that names a tracked brand is also sent to the analysis engine. It drops matches that aren’t about the company (an ordinary word, another company with the same name) and scores sentiment. One extra model call per answer. Off: brands are matched by name and sentiment comes from a word list.',
+        checkNeedsEngine: 'Takes effect once an engine is live.',
+        checkOn: 'New live answers will be checked by the analysis engine.',
+        checkOff: 'Answers are matched by name only.',
       },
       saved: 'Workspace settings saved.',
       storageNote: 'Keys are stored in this app’s local database on this machine and only ever shown masked.',
@@ -1425,6 +1503,16 @@ export const copy = {
       analysisNotLiveOption: '{engine} (not live yet)',
       analysisNotLive: '{engine} has no key yet. Until it does, the first live engine is used.',
       liveSummary: '{live} of {total} engines live',
+      sentiment: {
+        label: 'Rated by',
+        lexicon: 'Built-in word lists (free)',
+        claude: 'Claude ({model})',
+        claudeNoKey: 'Claude (needs an Anthropic API key)',
+        lexiconNote: 'Covers English and Turkish answers. Other languages read neutral.',
+        claudeNote: 'Claude reads each new live answer, in any language, and its rating replaces the word lists’ and the analysis engine’s. It is billed to your Anthropic account and counts toward the monthly budget. Past answers are rated from each project’s settings.',
+        noKeyNote: 'Add an Anthropic API key above. Until then the word lists keep rating answers.',
+        pending: { one: '1 answer is waiting to be rated.', other: '{count} answers are waiting to be rated.' },
+      },
       usage: {
         title: 'Usage & budget',
         subtitle: 'Estimated spend on live answers across every project. Simulated answers cost nothing.',
@@ -1451,6 +1539,11 @@ export const copy = {
           realtimeHint: 'Answers in minutes, at full price.',
           savedBatch: 'Scheduled checks will use batch.',
           savedRealtime: 'Scheduled checks will run in real time.',
+        },
+        samples: {
+          label: 'Answers per prompt',
+          hint: 'AI answers vary from one ask to the next. Asking each prompt more than once per check steadies the scores. Live cost multiplies by the same number.',
+          saved: { one: 'Each prompt is asked once per check.', other: 'Each prompt is asked {count} times per check.' },
         },
         reuse: {
           label: 'Reuse today’s answers',

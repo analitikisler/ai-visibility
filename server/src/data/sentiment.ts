@@ -2,7 +2,10 @@
 // VADER-style: token valences (-3..3) adjusted for intensifiers, hedges, negation and
 // contrast ("but", "although"), summed and squashed to -1..1 with x / sqrt(x² + α).
 // Tuned so neutral descriptive sentences score ~0 and clearly positive ones ~0.4–0.8.
+// The scoring model is shared; words, negation and contrast rules come from a per-language LexiconPack
+// (English below, Turkish in sentiment-tr.ts). Text in a language without a pack scores 0.
 import type { SentimentLabel } from '../../../shared/types.ts';
+import { turkish } from './sentiment-tr.ts';
 
 /** Multi-word phrases, matched before single words (hyphens are normalised to spaces). */
 const PHRASES: Record<string, number> = {
@@ -149,7 +152,79 @@ const CONCESSIVE_MID = new Set(['although', 'though', 'despite', 'albeit']);
 
 const ALPHA = 15;
 const NEGATION_WINDOW = 3;
+const NEGATION_AFTER_WINDOW = 4; // "güvenilir bir seçenek değil"
 const NEGATION_FACTOR = -0.7;
+
+/** Everything language-specific about scoring: how to split words, what they are worth, how negation and contrast work. */
+export interface LexiconPack {
+  /** Lowercased words, with each comma as its own "," entry. */
+  words(sentence: string): string[];
+  /** Multi-word phrase starting at `words[i]`: its valence and how many words it spans. */
+  phrase(words: string[], i: number): { score: number; span: number } | null;
+  /** Valence of one word, 0 when it carries none. */
+  valence(word: string): number;
+  /** Words that negate a sentiment word that follows them ("not good"). */
+  negators: Set<string>;
+  /** Whether a word negates the sentiment word before it ("iyi değil"). */
+  negatesAfter?(word: string): boolean;
+  boosters: Record<string, number>;
+  contrast: Set<string>;
+  concessiveLead: Set<string>;
+  concessiveMid: Set<string>;
+  /** Ratings out of 5; the first non-empty capture group is the rating. */
+  rating: RegExp;
+}
+
+const MAX_PHRASE_WORDS = Math.max(...Object.keys(PHRASES).map((p) => p.split(' ').length));
+
+const english: LexiconPack = {
+  words: (sentence) =>
+    sentence
+      .toLowerCase()
+      .replace(/[’‘]/g, "'")
+      .replace(/[-–—/]/g, ' ')
+      .replace(/[^a-z0-9' ,]/g, ' ')
+      .replace(/,/g, ' , ')
+      .split(/\s+/)
+      .filter(Boolean),
+  phrase(words, i) {
+    for (let n = Math.min(MAX_PHRASE_WORDS, words.length - i); n >= 2; n--) {
+      const v = PHRASES[words.slice(i, i + n).join(' ')];
+      if (v !== undefined) return { score: v, span: n };
+    }
+    return null;
+  },
+  valence: (word) => WORDS[word] ?? 0,
+  negators: NEGATORS,
+  boosters: BOOSTERS,
+  contrast: CONTRAST,
+  concessiveLead: CONCESSIVE_LEAD,
+  concessiveMid: CONCESSIVE_MID,
+  // "rated 4.7/5", "4.5 out of 5 stars"
+  rating: /(\d(?:\.\d)?)\s*(?:\/|out of)\s*5\b/gi,
+};
+
+/** Languages with a lexicon. Text in any other language scores 0 (neutral). */
+export const SENTIMENT_LANGUAGES = ['en', 'tr'] as const;
+
+const TURKISH_LETTERS = /[ğışĞİŞ]/;
+const EN_MARKERS = new Set(['the', 'and', 'is', 'are', 'with', 'for', 'of', 'but', 'that', 'has', 'have', 'its', 'this', 'which', 'from']);
+const TR_MARKERS = new Set(['ve', 'bir', 'bu', 'için', 'ile', 'da', 'de', 'daha', 'çok', 'olarak', 'en', 'gibi', 'ama', 'ancak', 'veya', 'ise', 'hem', 'olan']);
+
+/**
+ * Picks the lexicon from the text itself, because answers don't always come back in the project's language
+ * (simulated answers are English; English answers name places like "İstanbul"). `language` breaks ties.
+ */
+function packFor(text: string, language?: string): LexiconPack {
+  let en = 0;
+  let tr = TURKISH_LETTERS.test(text) ? 1 : 0;
+  for (const word of text.toLowerCase().split(/[^\p{L}]+/u)) {
+    if (EN_MARKERS.has(word)) en++;
+    else if (TR_MARKERS.has(word)) tr++;
+  }
+  if (tr !== en) return tr > en ? turkish : english;
+  return language?.toLowerCase().startsWith('tr') ? turkish : english;
+}
 
 interface Token {
   text: string;
@@ -157,43 +232,28 @@ interface Token {
   span: number; // number of words consumed (phrases > 1)
 }
 
-const MAX_PHRASE_WORDS = Math.max(...Object.keys(PHRASES).map((p) => p.split(' ').length));
-
-function tokenize(sentence: string): Token[] {
-  const words = sentence
-    .toLowerCase()
-    .replace(/[’‘]/g, "'")
-    .replace(/[-–—/]/g, ' ')
-    .replace(/[^a-z0-9' ,]/g, ' ')
-    .replace(/,/g, ' , ')
-    .split(/\s+/)
-    .filter(Boolean);
+function tokenize(sentence: string, pack: LexiconPack): Token[] {
+  const words = pack.words(sentence);
   const out: Token[] = [];
   for (let i = 0; i < words.length; ) {
-    let matched = false;
-    for (let n = Math.min(MAX_PHRASE_WORDS, words.length - i); n >= 2; n--) {
-      const phrase = words.slice(i, i + n).join(' ');
-      const v = PHRASES[phrase];
-      if (v !== undefined) {
-        out.push({ text: phrase, score: v, span: n });
-        i += n;
-        matched = true;
-        break;
-      }
+    const phrase = pack.phrase(words, i);
+    if (phrase) {
+      out.push({ text: words.slice(i, i + phrase.span).join(' '), score: phrase.score, span: phrase.span });
+      i += phrase.span;
+      continue;
     }
-    if (matched) continue;
     const w = words[i] ?? '';
-    out.push({ text: w, score: WORDS[w] ?? 0, span: 1 });
+    out.push({ text: w, score: pack.valence(w), span: 1 });
     i++;
   }
   return out;
 }
 
 /** "rated 4.7/5", "4.5 out of 5 stars" -> valence. */
-function ratingValence(sentence: string): number {
+function ratingValence(sentence: string, pack: LexiconPack): number {
   let v = 0;
-  for (const m of sentence.matchAll(/(\d(?:\.\d)?)\s*(?:\/|out of)\s*5\b/gi)) {
-    const r = Number(m[1]);
+  for (const m of sentence.matchAll(pack.rating)) {
+    const r = Number((m.slice(1).find(Boolean) ?? '').replace(',', '.'));
     if (r >= 4.5) v += 2.2;
     else if (r >= 4) v += 1.6;
     else if (r >= 3.5) v += 0.6;
@@ -203,11 +263,11 @@ function ratingValence(sentence: string): number {
   return v;
 }
 
-function scoreSentenceRaw(sentence: string): number {
-  const tokens = tokenize(sentence);
-  const contrastAt = tokens.findIndex((t, i) => i > 0 && CONTRAST.has(t.text));
-  const leadEnd = CONCESSIVE_LEAD.has(tokens[0]?.text ?? '') ? tokens.findIndex((t) => t.text === ',') : -1;
-  const midAt = tokens.findIndex((t, i) => i > 0 && CONCESSIVE_MID.has(t.text));
+function scoreSentenceRaw(sentence: string, pack: LexiconPack): number {
+  const tokens = tokenize(sentence, pack);
+  const contrastAt = tokens.findIndex((t, i) => i > 0 && pack.contrast.has(t.text));
+  const leadEnd = pack.concessiveLead.has(tokens[0]?.text ?? '') ? tokens.findIndex((t) => t.text === ',') : -1;
+  const midAt = tokens.findIndex((t, i) => i > 0 && pack.concessiveMid.has(t.text));
   const clauseWeight = (i: number): number => {
     if (contrastAt > 0) return i < contrastAt ? 0.5 : 1.5;
     if (leadEnd > 0) return i < leadEnd ? 0.5 : 1.5;
@@ -225,7 +285,7 @@ function scoreSentenceRaw(sentence: string): number {
     for (let k = 1; k <= 2; k++) {
       const prev = tokens[i - k];
       if (!prev || prev.score !== 0) break;
-      const b = BOOSTERS[prev.text];
+      const b = pack.boosters[prev.text];
       if (b !== undefined) v *= b;
     }
 
@@ -233,7 +293,7 @@ function scoreSentenceRaw(sentence: string): number {
     for (let k = 1; k <= NEGATION_WINDOW; k++) {
       const prev = tokens[i - k];
       if (!prev || prev.text === ',' || prev.score !== 0) break;
-      if (!NEGATORS.has(prev.text)) continue;
+      if (!pack.negators.has(prev.text)) continue;
       const next = tokens[i - k + 1]?.text;
       const before = tokens[i - k - 1]?.text;
       if (prev.text === 'not' && next === 'only') break; // "not only X but also Y"
@@ -242,16 +302,29 @@ function scoreSentenceRaw(sentence: string): number {
       break;
     }
 
+    // Negation that follows the word ("iyi değil", "sorun yok"), same stops.
+    for (let k = 1; pack.negatesAfter && k <= NEGATION_AFTER_WINDOW; k++) {
+      const next = tokens[i + k];
+      if (!next || next.text === ',' || next.score !== 0) break;
+      if (!pack.negatesAfter(next.text)) continue;
+      v *= NEGATION_FACTOR;
+      break;
+    }
+
     sum += v * clauseWeight(i);
   }
-  return sum + ratingValence(sentence);
+  return sum + ratingValence(sentence, pack);
 }
 
-/** Lexicon-based sentiment for a sentence/snippet, -1..1. */
-export function scoreSentiment(text: string): number {
+/**
+ * Lexicon-based sentiment for a sentence/snippet, -1..1. `language` is the project's language code ("tr", "en");
+ * the lexicon is chosen from the text and `language` only settles text that could be either.
+ */
+export function scoreSentiment(text: string, language?: string): number {
   if (!text) return 0;
+  const pack = packFor(text, language);
   const sentences = text.split(/(?<=[.!?;])\s+|\n+/).filter((s) => s.trim());
-  const raw = sentences.reduce((acc, s) => acc + scoreSentenceRaw(s), 0);
+  const raw = sentences.reduce((acc, s) => acc + scoreSentenceRaw(s, pack), 0);
   if (raw === 0) return 0;
   const score = raw / Math.sqrt(raw * raw + ALPHA);
   return Math.round(Math.max(-1, Math.min(1, score)) * 1000) / 1000;

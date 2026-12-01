@@ -86,6 +86,8 @@ CREATE TABLE IF NOT EXISTS responses (
 );
 CREATE INDEX IF NOT EXISTS idx_responses_project_day ON responses(project_id, day);
 CREATE INDEX IF NOT EXISTS idx_responses_prompt ON responses(prompt_id, created_at);
+-- Per-run cost and counts (every run in a list, polled while a check runs) and the run_id foreign key on delete.
+CREATE INDEX IF NOT EXISTS idx_responses_run ON responses(run_id);
 
 -- Every tracked entity (brand or competitor) found in a response.
 CREATE TABLE IF NOT EXISTS mentions (
@@ -194,6 +196,17 @@ CREATE TABLE IF NOT EXISTS recommendation_state (
   updated_at   TEXT NOT NULL,
   PRIMARY KEY (project_id, rec_key)
 );
+
+-- Things that changed in a project (draft published, competitor added, audit score change, …): markers on trend charts.
+CREATE TABLE IF NOT EXISTS project_events (
+  id           TEXT PRIMARY KEY,
+  project_id   TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  ts           TEXT NOT NULL,
+  day          TEXT NOT NULL,
+  kind         TEXT NOT NULL,          -- ProjectEventKind
+  title        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_project_events ON project_events(project_id, day);
 
 -- Provider batch submissions for 'batch' runs (Anthropic / OpenAI / Gemini batch APIs). One row per (run, engine).
 -- items_json maps custom_id -> prompt_id so results (which arrive in any order) can be matched back.

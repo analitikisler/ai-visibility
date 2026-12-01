@@ -1,5 +1,5 @@
 // Live engine smoke test: one real prompt per engine that has an API key (from .env or Workspace settings).
-// Usage (from repo root):  npm run check:live [-- --engine claude] [-- --prompt "..."] [-- --project <id>] [-- --completion]
+// Usage (from repo root):  npm run check:live [-- --engine claude] [-- --prompt "..."] [-- --project <id>] [-- --completion] [-- --sentiment]
 // Prints status, model, latency, answer preview, citations and detected mentions. Keys are never printed.
 // Exits 1 when any live engine fails, so it can gate a deploy.
 import '../env.ts';
@@ -9,6 +9,7 @@ import { analyzeAnswer } from '../analysis/analyze.ts';
 import { ask, complete } from '../engines/index.ts';
 import { ENGINES, engineKey, engineModel } from '../engines/catalog.ts';
 import { getProject, listProjects } from '../services/projects.ts';
+import { testClaudeSentiment } from '../services/sentiment.ts';
 import type { EngineId, Project } from '../../../shared/types.ts';
 
 const { values } = parseArgs({
@@ -18,6 +19,8 @@ const { values } = parseArgs({
     project: { type: 'string' },
     /** Also test a plain completion (drafts, suggestions) per engine. */
     completion: { type: 'boolean', default: false },
+    /** Also test Claude sentiment scoring on a sample comparison (needs the Anthropic key; works whether or not it is switched on). */
+    sentiment: { type: 'boolean', default: false },
   },
 });
 
@@ -69,6 +72,23 @@ async function checkEngine(engine: EngineId, project: Project | null): Promise<b
   return true;
 }
 
+/** One real rating call on a comparison the word lists get wrong: the cheaper brand must come out ahead. */
+async function checkSentiment(): Promise<boolean> {
+  if (!engineKey('claude')) {
+    console.log('○ Sentiment   skipped (no Anthropic key)');
+    return true;
+  }
+  const started = Date.now();
+  const r = await testClaudeSentiment();
+  if (r.error) {
+    console.log(`✗ Sentiment   ${r.model}\n    ${oneLine(r.error, 300)}`);
+    return false;
+  }
+  console.log(`${r.ok ? '✓' : '✗'} Sentiment   ${r.model} · ${Date.now() - started} ms · ${r.usage?.inputTokens} in · ${r.usage?.outputTokens} out · $${(r.usage?.costUsd ?? 0).toFixed(5)}`);
+  console.log(`    “${oneLine(r.sample ?? '', 110)}”\n    Acme: ${r.ratings?.acme ?? 'no rating'} · Globex: ${r.ratings?.globex ?? 'no rating'}${r.ok ? '' : '  (expected Acme negative, Globex positive)'}`);
+  return r.ok;
+}
+
 const project = pickProject();
 const ids = (values.engine ? [values.engine] : ENGINES.map((e) => e.id)) as EngineId[];
 const unknown = ids.filter((e) => !ENGINES.some((x) => x.id === e));
@@ -80,6 +100,7 @@ if (unknown.length) {
 console.log(`Live check · prompt: “${oneLine(values.prompt!, 90)}”${project ? ` · matching against ${project.name}` : ''}\n`);
 let ok = true;
 for (const id of ids) ok = (await checkEngine(id, project)) && ok;
+if (values.sentiment) ok = (await checkSentiment()) && ok;
 const live = ids.filter((e) => engineKey(e));
 console.log(`\n${live.length} live engine${live.length === 1 ? '' : 's'} checked${live.length ? ` (${live.map(engineModel).join(', ')})` : ' — add keys to .env or Workspace settings'}.`);
 process.exit(ok ? 0 : 1);

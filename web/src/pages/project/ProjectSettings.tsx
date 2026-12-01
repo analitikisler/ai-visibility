@@ -1,8 +1,9 @@
 // Project settings: brand details, engines + schedule (one form, one save), competitors (saved as you
-// go), the read-only site key, and deleting the project (type the name to confirm).
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+// go), Claude sentiment scoring of past answers, the read-only site key, and deleting the project (type the name to confirm).
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
-import { ArrowRight, Trash2 } from 'lucide-react';
+import { ArrowRight, Sparkles, Trash2 } from 'lucide-react';
 import type { EngineId, Project, Schedule } from '@shared/types';
 import { CompetitorList, isDomain, normalizeDomain } from '@/components/competitors';
 import { useProject } from '@/components/layout';
@@ -24,8 +25,9 @@ import {
   UnsavedChangesGuard,
   useToast,
 } from '@/components/ui';
-import { copy, fmt } from '@/content/copy';
-import { errorMessage, useDeleteProject, useEngines, useUpdateProject } from '@/lib/api';
+import { copy, fmt, plural } from '@/content/copy';
+import { errorMessage, qk, useDeleteProject, useEngines, useProjectSentiment, useRescoreSentiment, useUpdateProject } from '@/lib/api';
+import { usd } from '@/lib/format';
 import { ENGINE_IDS } from '@/lib/engines';
 
 const PS = copy.pages.projectSettings;
@@ -73,7 +75,10 @@ function SettingsForm() {
   const engines = useEngines();
   const update = useUpdateProject(projectId);
   const toast = useToast();
-  const initial = useMemo(() => fromProject(project), [project]);
+  // Keyed on the form's own fields: the project object also changes when a check finishes or a competitor is edited,
+  // and resetting then would throw away unsaved edits.
+  const saved = JSON.stringify(fromProject(project));
+  const initial = useMemo(() => JSON.parse(saved) as FormState, [saved]);
   const [f, setF] = useState<FormState>(initial);
   const [touched, setTouched] = useState(false);
   useEffect(() => setF(initial), [initial]);
@@ -154,7 +159,7 @@ function SettingsForm() {
               return (
                 <label
                   key={e.id}
-                  className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2.5 transition-colors hover:border-border-strong has-[:checked]:border-primary has-[:checked]:bg-primary-soft"
+                  className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2.5 transition-colors hover:border-border-strong has-[:checked]:border-primary has-[:checked]:bg-accent-soft"
                 >
                   <Checkbox
                     checked={checked}
@@ -167,13 +172,13 @@ function SettingsForm() {
                       {e.name}
                       <ModeBadge mode={e.mode} engineName={e.name} tooltip={false} />
                     </span>
-                    <span className="mt-0.5 block text-xs text-text-subtle">{copy.engines[e.id].note}</span>
+                    <span className="mt-0.5 block text-xs text-subtle">{copy.engines[e.id].note}</span>
                   </span>
                 </label>
               );
             })}
           </div>
-          {err('engines') && <p className="mt-2 text-xs text-danger">{err('engines')}</p>}
+          {err('engines') && <p className="mt-2 text-xs text-bad">{err('engines')}</p>}
           <Select<Schedule>
             label={F.schedule.label}
             hint={F.schedule.help}
@@ -186,8 +191,8 @@ function SettingsForm() {
       </Card>
 
       <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 rounded-lg border border-border bg-surface px-4 py-3">
-        {dirty && <span className="mr-auto text-[13px] text-text-muted">{PS.unsaved}</span>}
-        {touched && invalid && <span className="mr-auto text-[13px] text-danger">{copy.app.errors.validation}</span>}
+        {dirty && <span className="mr-auto text-[13px] text-muted-foreground">{PS.unsaved}</span>}
+        {touched && invalid && <span className="mr-auto text-[13px] text-bad">{copy.app.errors.validation}</span>}
         <Button variant="ghost" disabled={!dirty || update.isPending} onClick={() => {
             setF(initial);
             setTouched(false);
@@ -199,6 +204,74 @@ function SettingsForm() {
         </Button>
       </div>
     </form>
+  );
+}
+
+/** Claude sentiment for this project: how many answers it has rated, and rating the ones it has not. */
+function SentimentCard() {
+  const { projectId } = useProject();
+  const status = useProjectSentiment(projectId);
+  const rescore = useRescoreSentiment(projectId);
+  const qc = useQueryClient();
+  const toast = useToast();
+  const T = PS.sentiment;
+  const s = status.data;
+  // When the queue drains, every chart and table built on sentiment is out of date.
+  const pending = s?.pending ?? 0;
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (wasPending.current && pending === 0) void qc.invalidateQueries({ queryKey: qk.projectAll(projectId) });
+    wasPending.current = pending > 0;
+  }, [pending, projectId, qc]);
+  if (!s) return null;
+  const on = s.scorer === 'claude' && s.available;
+  const stats: [string, number][] = [[T.scored, s.scored], [T.pending, s.pending], [T.unscored, s.unscored]];
+  return (
+    <Card>
+      <CardHeader title={PS.sections.sentiment} subtitle={on ? T.onBody : undefined} />
+      {on ? (
+        <div className="space-y-3 p-4">
+          <dl className="flex flex-wrap gap-x-8 gap-y-2">
+            {stats.map(([label, n]) => (
+              <div key={label}>
+                <dt className="text-xs text-muted-foreground">{label}</dt>
+                <dd className="font-mono text-lg text-text tnum">{n.toLocaleString('en-US')}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              icon={Sparkles}
+              loading={rescore.isPending}
+              disabled={s.unscored === 0}
+              onClick={() =>
+                rescore.mutate(undefined, {
+                  onSuccess: (d) => toast.success(plural(d.pending, T.queued)),
+                  onError: (e) => toast.error(T.failed, errorMessage(e)),
+                })
+              }
+            >
+              {plural(s.unscored, T.rescore)}
+            </Button>
+            <p className="text-[13px] text-muted-foreground">
+              {s.pending > 0
+                ? plural(s.pending, T.working)
+                : s.unscored > 0
+                  ? s.estimateUsd >= 0.01 ? fmt(T.estimate, { cost: usd(s.estimateUsd) }) : T.estimateSmall
+                  : s.scored > 0 ? T.allDone : T.none}
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <p className="min-w-0 text-[13px] text-muted-foreground">{s.scorer === 'claude' ? T.noKeyBody : T.offBody}</p>
+          <Link to="/app/settings" className="inline-flex items-center gap-1 text-xs font-medium text-link hover:underline">
+            {s.scorer === 'claude' ? T.noKeyLink : T.offLink}
+            <ArrowRight size={12} strokeWidth={2} aria-hidden />
+          </Link>
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -266,7 +339,7 @@ export default function ProjectSettingsPage() {
           title={PS.sections.tracking}
           subtitle={I.siteKeyBody}
           actions={
-            <Link to={`/app/p/${projectId}/integrations`} className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
+            <Link to={`/app/p/${projectId}/integrations`} className="inline-flex items-center gap-1 text-xs font-medium text-link hover:underline">
               {PS.siteKeyLink}
               <ArrowRight size={12} strokeWidth={2} aria-hidden />
             </Link>
@@ -276,6 +349,8 @@ export default function ProjectSettingsPage() {
           <CodeBlock code={project.siteKey} title={I.siteKey} />
         </div>
       </Card>
+
+      {!project.isDemo && <SentimentCard />}
 
       <DangerZone />
     </Page>

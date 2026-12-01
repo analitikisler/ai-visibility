@@ -3,7 +3,7 @@
 // Keys live in the app's local database; the server only ever returns them masked.
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { AlertTriangle, DollarSign, FlaskConical, Info, KeyRound, Lock, PauseCircle, PiggyBank, RotateCcw, Trash2, type LucideIcon } from 'lucide-react';
-import type { CostSettings, EngineId, EngineInfo, RunMode, SettingsUpdate, SettingsView, UsageView } from '@shared/types';
+import type { CostSettings, EngineId, EngineInfo, NotificationKind, NotificationSettings, RunMode, SentimentScorer, SettingsUpdate, SettingsView, UsageView } from '@shared/types';
 import { StackedAreaChart } from '@/components/charts';
 import {
   Button,
@@ -37,8 +37,8 @@ import {
 import { copy, fmt, plural } from '@/content/copy';
 import { cn } from '@/lib/cn';
 import { BRAND_COLOR } from '@/lib/colors';
-import { errorMessage, isNotFound, useEngines, useSettings, useUpdateSettings, useUsage } from '@/lib/api';
-import { dayLabel, num, pct, usd } from '@/lib/format';
+import { errorMessage, isNotFound, useEngines, useSettings, useTestNotification, useUpdateSettings, useUsage } from '@/lib/api';
+import { dayLabel, num, pct, relativeTime, usd } from '@/lib/format';
 
 const W = copy.pages.workspaceSettings;
 const U = W.usage;
@@ -89,12 +89,12 @@ function KeyRow({ engine, masked }: { engine: EngineInfo; masked: string | null 
           <EngineBadge engine={engine.id} showVendor={engine.vendor !== engine.name} />
           <ModeBadge mode={engine.mode} engineName={engine.name} />
         </div>
-        <p className="mt-1 flex items-center gap-1.5 text-xs text-text-subtle">
+        <p className="mt-1 flex items-center gap-1.5 text-xs text-subtle">
           <Lock size={12} strokeWidth={1.75} aria-hidden />
           {masked ? (
             <span>
               {fmt(K.masked, { masked: '' })}
-              <span className="font-mono text-text-muted">{masked}</span>
+              <span className="font-mono text-muted-foreground">{masked}</span>
             </span>
           ) : (
             K.notSet
@@ -196,6 +196,9 @@ function AnalysisCard({ engines, settings }: { engines: EngineInfo[]; settings: 
   const live = engines.filter((e) => e.mode === 'live');
   const pickedInfo = engines.find((e) => e.id === chosen);
   const current = engines.find((e) => e.id === settings.analysisEngine);
+  const [check, setCheck] = useState(settings.analysisMode === 'model');
+  useEffect(() => setCheck(settings.analysisMode === 'model'), [settings.analysisMode]);
+  const toast = useToast();
   return (
     <Card>
       <CardHeader title={W.sections.analysis} subtitle={W.sections.analysisBody} />
@@ -217,11 +220,56 @@ function AnalysisCard({ engines, settings }: { engines: EngineInfo[]; settings: 
           disabled={live.length === 0 && !pickedInfo}
           wrapperClassName="max-w-sm"
         />
+        <Switch
+          label={W.analysis.checkLabel}
+          description={current ? W.analysis.checkDescription : `${W.analysis.checkDescription} ${W.analysis.checkNeedsEngine}`}
+          checked={check}
+          onCheckedChange={(on) => {
+            setCheck(on);
+            void save({ analysisMode: on ? 'model' : 'rules' }, on ? W.analysis.checkOn : W.analysis.checkOff, undefined, (message) => {
+              setCheck(!on);
+              toast.error(copy.app.errors.saveFailed, message);
+            });
+          }}
+        />
         {(pickedInfo || current) && (
-          <p className="text-[13px] text-text-muted">
+          <p className="text-[13px] text-muted-foreground">
             {pickedInfo && pickedInfo.mode !== 'live' ? fmt(W.analysisNotLive, { engine: pickedInfo.name }) : current ? fmt(W.analysis.current, { engine: current.name }) : null}
           </p>
         )}
+      </div>
+    </Card>
+  );
+}
+
+/** Who rates mention sentiment: the free word lists, or Claude reading each live answer. */
+function SentimentCard({ settings }: { settings: SettingsView }) {
+  const save = useSave();
+  const s = settings.sentiment;
+  const [chosen, setChosen] = useState<SentimentScorer>(s?.scorer ?? 'lexicon');
+  useEffect(() => setChosen(s?.scorer ?? 'lexicon'), [s?.scorer]);
+  if (!s) return null;
+  const T = W.sentiment;
+  return (
+    <Card>
+      <CardHeader title={W.sections.sentiment} subtitle={W.sections.sentimentBody} />
+      <div className="space-y-3 p-4">
+        <Select<string>
+          label={T.label}
+          value={chosen}
+          onChange={(v) => {
+            const next: SentimentScorer = v === 'claude' ? 'claude' : 'lexicon';
+            setChosen(next);
+            void save({ sentimentScorer: next }, W.saved);
+          }}
+          options={[
+            { value: 'lexicon', label: T.lexicon },
+            { value: 'claude', label: s.available ? fmt(T.claude, { model: s.model }) : T.claudeNoKey },
+          ]}
+          wrapperClassName="max-w-sm"
+        />
+        <p className="text-[13px] text-muted-foreground">{chosen === 'lexicon' ? T.lexiconNote : s.available ? T.claudeNote : T.noKeyNote}</p>
+        {chosen === 'claude' && s.available && s.pending > 0 && <p className="text-[13px] text-muted-foreground tnum">{plural(s.pending, T.pending)}</p>}
       </div>
     </Card>
   );
@@ -241,12 +289,12 @@ function monthName(label: string): string {
 
 const NOTE_TONES = {
   info: 'bg-info-soft text-info',
-  warning: 'bg-warning-soft text-warning',
-  danger: 'bg-danger-soft text-danger',
-  neutral: 'bg-surface-2 text-text-muted',
+  warning: 'bg-warn-soft text-warn',
+  danger: 'bg-bad-soft text-bad',
+  neutral: 'bg-surface-2 text-muted-foreground',
 } as const;
 
-/** Status line with its icon (status color never alone, BRAND §6.2). */
+/** Status line with its icon (status color never alone). */
 function Note({ tone, icon: Icon, children, className }: { tone: keyof typeof NOTE_TONES; icon: LucideIcon; children: ReactNode; className?: string }) {
   return (
     <p role={tone === 'danger' || tone === 'warning' ? 'status' : undefined} className={cn('flex items-start gap-2 rounded-md px-3 py-2 text-[13px]', NOTE_TONES[tone], className)}>
@@ -256,7 +304,7 @@ function Note({ tone, icon: Icon, children, className }: { tone: keyof typeof NO
   );
 }
 
-/** Month-to-date spend vs the monthly budget: brand blue below 80%, warning from 80%, danger (live checks paused) at 100%. */
+/** Month-to-date spend vs the monthly budget: brand colour below 80%, warning from 80%, danger (live checks paused) at 100%. */
 function BudgetMeter({ month, liveCount }: { month: UsageView['month']; liveCount: number }) {
   const { spendUsd: spend, budgetUsd: budget } = month;
   const ratio = budget > 0 ? spend / budget : spend > 0 ? 1 : 0;
@@ -266,11 +314,11 @@ function BudgetMeter({ month, liveCount }: { month: UsageView['month']; liveCoun
     <div className="min-w-0">
       <div className="eyebrow">{fmt(U.monthSpend, { month: monthName(month.label) })}</div>
       <p className="mt-1 flex flex-wrap items-baseline gap-x-2">
-        <span className="font-display font-heading text-2xl tracking-[-0.012em] text-text-strong tnum">{usd(spend)}</span>
-        <span className="text-sm text-text-muted">{fmt(U.ofBudget, { budget: usd(budget) })}</span>
+        <span className="font-display font-heading text-2xl tracking-[-0.012em] text-strong tnum">{usd(spend)}</span>
+        <span className="text-sm text-muted-foreground">{fmt(U.ofBudget, { budget: usd(budget) })}</span>
       </p>
       <ProgressBar value={ratio} tone={tone} size="md" label={U.meterLabel} className="mt-3" />
-      <p className="mt-1.5 flex justify-between gap-3 font-mono text-xs text-text-subtle tnum">
+      <p className="mt-1.5 flex justify-between gap-3 font-mono text-xs text-subtle tnum">
         <span>{budget > 0 ? pct(Math.min(ratio, 9.99)) : '—'}</span>
         <span>{fmt(U.remaining, { remaining: usd(Math.max(0, month.remainingUsd)) })}</span>
       </p>
@@ -307,9 +355,11 @@ function CostControls({ cost }: { cost: CostSettings }) {
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<RunMode>(cost.scheduledMode);
   const [reuse, setReuse] = useState(cost.reuseSameDay);
+  const [samples, setSamples] = useState(cost.samplesPerPrompt);
   useEffect(() => setBudget(current), [current]);
   useEffect(() => setMode(cost.scheduledMode), [cost.scheduledMode]);
   useEffect(() => setReuse(cost.reuseSameDay), [cost.reuseSameDay]);
+  useEffect(() => setSamples(cost.samplesPerPrompt), [cost.samplesPerPrompt]);
   const value = budget.trim().replace(/^\$/, '');
   const valid = BUDGET_RE.test(value);
   const dirty = valid && Number(value) !== cost.monthlyBudgetUsd;
@@ -341,7 +391,7 @@ function CostControls({ cost }: { cost: CostSettings }) {
         </Button>
       </form>
       <div className="space-y-1.5">
-        <div aria-hidden className="text-xs font-medium text-text-muted">
+        <div aria-hidden className="text-xs font-medium text-muted-foreground">
           {U.mode.label}
         </div>
         <SegmentedControl<RunMode>
@@ -358,7 +408,25 @@ function CostControls({ cost }: { cost: CostSettings }) {
             { value: 'realtime', label: U.mode.realtime },
           ]}
         />
-        <p className="text-xs text-text-subtle">{mode === 'batch' ? U.mode.batchHint : U.mode.realtimeHint}</p>
+        <p className="text-xs text-subtle">{mode === 'batch' ? U.mode.batchHint : U.mode.realtimeHint}</p>
+      </div>
+      <div className="space-y-1.5">
+        <div aria-hidden className="text-xs font-medium text-muted-foreground">
+          {U.samples.label}
+        </div>
+        <SegmentedControl<string>
+          label={U.samples.label}
+          size="md"
+          value={String(samples)}
+          onChange={(v) => {
+            const n = Number(v);
+            if (n === samples) return;
+            setSamples(n);
+            void save({ cost: { samplesPerPrompt: n } }, plural(n, U.samples.saved), undefined, revert(() => setSamples(cost.samplesPerPrompt)));
+          }}
+          options={[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: String(n) }))}
+        />
+        <p className="text-xs text-subtle">{U.samples.hint}</p>
       </div>
       <Switch
         label={U.reuse.label}
@@ -370,6 +438,102 @@ function CostControls({ cost }: { cost: CostSettings }) {
         }}
       />
     </div>
+  );
+}
+
+const NOTIFICATION_KINDS: NotificationKind[] = ['visibility_drop', 'check_failed', 'new_agent', 'budget_reached'];
+
+/** One webhook, a test button, and which events are sent to it. */
+function NotificationsCard({ settings }: { settings: NotificationSettings }) {
+  const N = W.notifications;
+  const save = useSave();
+  const toast = useToast();
+  const test = useTestNotification();
+  const [url, setUrl] = useState('');
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [events, setEvents] = useState(settings.events);
+  useEffect(() => setEvents(settings.events), [settings.events]);
+  const last = settings.lastDelivery;
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!url.trim()) return;
+    setUrlError(null);
+    setBusy(true);
+    void save({ notifications: { webhookUrl: url.trim() } }, N.saved, () => setUrl(''), setUrlError).finally(() => setBusy(false));
+  };
+  const toggle = (kind: NotificationKind, on: boolean) => {
+    const next = NOTIFICATION_KINDS.filter((k) => (k === kind ? on : events.includes(k)));
+    setEvents(next);
+    void save({ notifications: { events: next } }, N.eventsSaved, undefined, (message) => {
+      setEvents(settings.events);
+      toast.error(copy.app.errors.saveFailed, message);
+    });
+  };
+  const sendTest = () =>
+    test.mutate(undefined, {
+      onSuccess: (d) => (d.ok ? toast.success(N.testOk) : toast.error(N.testFailed, d.error ?? undefined)),
+      onError: (e) => toast.error(N.testFailed, errorMessage(e)),
+    });
+
+  return (
+    <Card>
+      <CardHeader title={W.sections.notifications} subtitle={W.sections.notificationsBody} />
+      <div className="space-y-5 p-4">
+        <form onSubmit={submit} className="flex flex-wrap items-start gap-2">
+          <Input
+            label={N.urlLabel}
+            hint={settings.webhookUrl ? fmt(N.urlSet, { url: settings.webhookUrl }) : N.urlHint}
+            error={urlError ?? undefined}
+            placeholder="https://"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            value={url}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              setUrlError(null);
+            }}
+            className="font-mono"
+            wrapperClassName="min-w-64 flex-1"
+            maxLength={2000}
+          />
+          <div className="mt-[22px] flex flex-wrap gap-2">
+            <Button type="submit" disabled={!url.trim()} loading={busy}>
+              {N.save}
+            </Button>
+            {settings.webhookUrl && (
+              <>
+                <Button onClick={sendTest} loading={test.isPending}>
+                  {N.test}
+                </Button>
+                <Button variant="ghost" icon={Trash2} onClick={() => void save({ notifications: { webhookUrl: null } }, N.removed)}>
+                  {N.remove}
+                </Button>
+              </>
+            )}
+          </div>
+        </form>
+        {settings.webhookUrl && last && (
+          <p role="status" className={cn('text-xs', last.ok ? 'text-subtle' : 'text-bad')}>
+            {last.ok ? fmt(N.lastOk, { when: relativeTime(last.at) }) : fmt(N.lastFailed, { when: relativeTime(last.at), error: last.error ?? '' })}
+          </p>
+        )}
+        <fieldset className="space-y-3">
+          <legend className="mb-2 text-xs font-medium text-muted-foreground">{N.eventsLabel}</legend>
+          {NOTIFICATION_KINDS.map((kind) => (
+            <Switch
+              key={kind}
+              label={N.events[kind].label}
+              description={N.events[kind].description}
+              checked={events.includes(kind)}
+              onCheckedChange={(on) => toggle(kind, on)}
+            />
+          ))}
+        </fieldset>
+      </div>
+    </Card>
   );
 }
 
@@ -399,7 +563,7 @@ function SavingsLine({ savings }: { savings: UsageView['savings'] }) {
 }
 
 function DailySpend({ usage }: { usage: UsageView }) {
-  // A day without answers is a gap, not a $0 bar (BRAND §7.1 "gaps are honest").
+  // A day without answers is a gap, not a $0 bar.
   const data = usage.byDay.map((d) => ({ day: d.day, spend: d.answers > 0 ? d.costUsd : null }));
   return (
     <div className="min-w-0">
@@ -449,7 +613,7 @@ function EngineTable({ rows: data }: { rows: UsageView['byEngine'] }) {
               <Tr key={r.engine}>
                 <Td>
                   <EngineBadge engine={r.engine} />
-                  {r.model && <span className="mt-0.5 block truncate font-mono text-2xs text-text-subtle">{r.model}</span>}
+                  {r.model && <span className="mt-0.5 block truncate font-mono text-2xs text-subtle">{r.model}</span>}
                 </Td>
                 <Td num>{num(r.answers)}</Td>
                 <Td num>{usd(r.costUsd)}</Td>
@@ -480,21 +644,24 @@ function EngineTable({ rows: data }: { rows: UsageView['byEngine'] }) {
 /** Period totals, savings, daily spend and the per-engine table. */
 function UsageDetail({ usage, liveCount }: { usage: UsageView; liveCount: number }) {
   const t = usage.totals;
-  if (t.liveAnswers === 0)
+  // Drafts and setup suggestions cost money too, so "no live answers" alone doesn't mean nothing was spent.
+  if (t.liveAnswers === 0 && t.costUsd === 0)
     return liveCount === 0 ? (
       <Note tone="neutral" icon={FlaskConical}>
         {U.simulatedOnly}
       </Note>
     ) : (
-      <p className="text-[13px] text-text-subtle">{U.noLive}</p>
+      <p className="text-[13px] text-subtle">{U.noLive}</p>
     );
   const saved = usage.savings.batchUsd + usage.savings.cacheUsd + usage.savings.reuseUsd;
+  // Answers only: total spend also covers drafts and suggestions.
+  const answerCost = usage.byEngine.reduce((s, e) => s + e.avgCostUsd * e.answers, 0);
   return (
     <div className="space-y-5">
       <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
         <Stat label={U.stats.spend}>{usd(t.costUsd)}</Stat>
         <Stat label={U.stats.answers}>{num(t.liveAnswers)}</Stat>
-        <Stat label={U.stats.avg}>{usd(t.costUsd / t.liveAnswers, { precise: true })}</Stat>
+        <Stat label={U.stats.avg}>{t.liveAnswers ? usd(answerCost / t.liveAnswers, { precise: true }) : '—'}</Stat>
         <Stat label={U.stats.saved}>{usd(saved)}</Stat>
       </dl>
       <SavingsLine savings={usage.savings} />
@@ -601,7 +768,7 @@ export default function WorkspaceSettingsPage() {
           <CardHeader
             title={W.sections.keys}
             subtitle={W.sections.keysBody}
-            actions={<span className="font-mono text-xs text-text-muted tnum">{fmt(W.liveSummary, { live: liveCount, total: list.length })}</span>}
+            actions={<span className="font-mono text-xs text-muted-foreground tnum">{fmt(W.liveSummary, { live: liveCount, total: list.length })}</span>}
           />
           <p className="mx-4 mt-3 flex items-start gap-2 rounded-md bg-info-soft px-3 py-2 text-[13px] text-info">
             <Lock size={14} strokeWidth={1.75} aria-hidden className="mt-0.5 shrink-0" />
@@ -614,6 +781,7 @@ export default function WorkspaceSettingsPage() {
           </ul>
         </Card>
         <UsageCard settings={s} liveCount={liveCount} />
+        {s.notifications && <NotificationsCard settings={s.notifications} />}
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <Card>
             <CardHeader title={W.sections.models} subtitle={W.sections.modelsBody} />
@@ -623,8 +791,9 @@ export default function WorkspaceSettingsPage() {
               ))}
             </ul>
           </Card>
-          <div>
+          <div className="space-y-4">
             <AnalysisCard engines={list} settings={s} />
+            <SentimentCard settings={s} />
           </div>
         </div>
       </div>

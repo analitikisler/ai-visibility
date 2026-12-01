@@ -8,6 +8,8 @@ import type {
 } from '../../../shared/types.ts';
 import { engineDef, engineMode } from '../engines/catalog.ts';
 import { nameMatcher } from './diagnose.ts';
+import { listEvents } from './events.ts';
+import { marginPoints } from './stats.ts';
 import { BRAND_COLOR, getProject, listPrompts } from './projects.ts';
 import { latestRun } from './runs.ts';
 
@@ -100,8 +102,13 @@ function brandKpis(cur: PeriodStats, prev: PeriodStats): Overview['kpis'] {
   const prevPos = pos(prev);
   const curSent = sent(cur);
   const prevSent = sent(prev);
+  const visibility = kpi(vis(cur), hasPrev ? vis(prev) : null);
+  const margin = marginPoints(cur.brandResponses, cur.responses);
+  const prevMargin = marginPoints(prev.brandResponses, prev.responses);
+  // A change smaller than the two periods' combined margin can't be told apart from sampling noise.
+  const deltaInNoise = visibility.delta !== null && margin !== null && prevMargin !== null && Math.abs(visibility.delta) < Math.hypot(margin, prevMargin);
   return {
-    visibilityScore: kpi(vis(cur), hasPrev ? vis(prev) : null),
+    visibilityScore: { ...visibility, margin, deltaInNoise },
     shareOfVoice: kpi(sov(cur), hasPrev ? sov(prev) : null),
     avgPosition: { value: curPos === null ? 0 : r2(curPos), delta: curPos !== null && prevPos !== null ? r2(curPos - prevPos) : null },
     // No brand mentions → no sentiment to report (never a fabricated neutral 50).
@@ -238,6 +245,7 @@ export function getOverview(projectId: string, f: AggFilter): Overview {
     sentimentBreakdown: sentimentBreakdown(projectId, cur, f),
     tiers: tierStats(projectId, cur, f),
     lastRun: latestRun(projectId),
+    events: listEvents(projectId, f.days),
     totals: { responses: curStats.responses, prompts: promptCount?.n ?? 0, runs: runCount?.n ?? 0 },
   };
 }
@@ -335,6 +343,7 @@ interface ResponseRow {
   id: string; project_id: string; run_id: string; prompt_id: string; prompt_text: string | null; engine: EngineId; model: string; mode: EngineMode; text: string;
   brand_mentioned: number; brand_position: number | null; brand_sentiment: number | null; latency_ms: number | null; error: string | null; created_at: string;
   input_tokens: number | null; output_tokens: number | null; cached_tokens: number | null; search_calls: number | null; cost_usd: number | null; batch: number;
+  analysis: string;
 }
 
 function hydrate(rows: ResponseRow[]): AiResponse[] {
@@ -358,7 +367,7 @@ function hydrate(rows: ResponseRow[]): AiResponse[] {
     citations: citations.filter((c) => c.response_id === r.id).map((c): Citation => ({
       url: c.url, domain: c.domain, title: c.title, position: c.position, sourceType: c.source_type, competitorId: c.competitor_id,
     })),
-    latencyMs: r.latency_ms, error: r.error, createdAt: r.created_at,
+    latencyMs: r.latency_ms, error: r.error, createdAt: r.created_at, analysis: r.analysis === 'model' ? 'model' : 'rules',
     usage: r.cost_usd === null ? null : {
       inputTokens: r.input_tokens ?? 0, outputTokens: r.output_tokens ?? 0, cachedTokens: r.cached_tokens ?? 0,
       searchCalls: r.search_calls ?? 0, costUsd: r.cost_usd, batch: r.batch === 1,

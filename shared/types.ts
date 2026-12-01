@@ -50,15 +50,75 @@ export interface SettingsView {
   defaultModels?: Record<string, string>;
   /** The stored analysis-engine choice (may not be live yet); null = automatic. */
   analysisEnginePreference?: EngineId | null;
+  /** Whether live answers are checked by the analysis engine (takes effect only while an engine is live). */
+  analysisMode?: AnalysisMode;
   /** Cost controls (see UsageView for spend). */
   cost?: CostSettings;
+  notifications?: NotificationSettings;
+  /** How mention sentiment is scored. */
+  sentiment?: SentimentSettings;
 }
 export interface SettingsUpdate {
   keys?: Record<string, string | null>;   // null/'' clears
   models?: Record<string, string>;        // '' resets to the default model
   /** Preferred analysis engine (setting ANALYSIS_ENGINE); null clears (= first live engine). */
   analysisEngine?: EngineId | null;
+  analysisMode?: AnalysisMode;
   cost?: Partial<CostSettings>;
+  /** `webhookUrl`: a public http(s) URL; null or '' clears it. `events`: the kinds to send. */
+  notifications?: { webhookUrl?: string | null; events?: NotificationKind[] };
+  sentimentScorer?: SentimentScorer;
+}
+
+// ---------- Sentiment scoring ----------
+
+/** 'lexicon': built-in word lists (free, English and Turkish). 'claude': Claude reads each answer (any language, billed). */
+export type SentimentScorer = 'lexicon' | 'claude';
+
+export interface SentimentSettings {
+  scorer: SentimentScorer;
+  /** Claude model used when scorer is 'claude'. */
+  model: string;
+  /** An Anthropic API key is set, so Claude scoring can run. */
+  available: boolean;
+  /** Answers waiting for Claude across all projects. */
+  pending: number;
+}
+
+/** GET /api/projects/:id/sentiment and POST /api/projects/:id/sentiment/rescore */
+export interface ProjectSentimentStatus {
+  scorer: SentimentScorer;
+  available: boolean;
+  model: string;
+  /** Live answers naming a tracked entity, by who scored them. */
+  scored: number;
+  pending: number;
+  /** Scored by the word lists only (includes answers Claude could not rate). */
+  unscored: number;
+  /** Estimated cost of scoring the `unscored` answers with Claude, at list prices. */
+  estimateUsd: number;
+}
+
+// ---------- Notifications ----------
+
+export type NotificationKind = 'visibility_drop' | 'check_failed' | 'new_agent' | 'budget_reached';
+
+/** How the last POST to the webhook went. */
+export interface NotificationDelivery {
+  at: string;
+  ok: boolean;
+  /** HTTP status the webhook answered with; null when it couldn't be reached. */
+  status: number | null;
+  error: string | null;
+  event: NotificationKind | 'test';
+}
+
+export interface NotificationSettings {
+  /** Masked ("https://hooks.example.com/…a1b2"), or null when unset. */
+  webhookUrl: string | null;
+  /** Kinds that are sent. */
+  events: NotificationKind[];
+  lastDelivery: NotificationDelivery | null;
 }
 
 // ---------- Cost controls & usage ----------
@@ -72,6 +132,11 @@ export interface CostSettings {
   scheduledMode: RunMode;
   /** Reuse an answer already collected today for the same prompt × engine instead of paying for it again. */
   reuseSameDay: boolean;
+  /**
+   * How many times each prompt is asked per engine in one check (1–5, default 1). AI answers vary from one ask to the
+   * next, so more samples steady the scores; live cost multiplies by the same number.
+   */
+  samplesPerPrompt: number;
 }
 
 /** Tokens, searches and estimated cost of one live answer (absent for simulated answers). */
@@ -243,7 +308,12 @@ export interface AiResponse {
   usage?: AnswerUsage | null;
   error: string | null;
   createdAt: string;
+  /** How its mentions and sentiment were decided: by name matching and a word list, or checked by the analysis engine. */
+  analysis?: AnalysisMode;
 }
+
+/** 'rules' = name matching + a sentiment word list; 'model' = each live answer is also checked by the analysis engine. */
+export type AnalysisMode = 'rules' | 'model';
 
 // ---------- Monitor (dashboard aggregates) ----------
 // Query params common to aggregates: ?days=30 (7|14|30|90) &engine=chatgpt (optional) &tier=must_win (optional)
@@ -252,6 +322,13 @@ export interface Kpi {
   value: number;
   /** change vs previous equal-length period (absolute, same unit as value); null if no prior data */
   delta: number | null;
+  /**
+   * Visibility score only: half-width of the 95% interval around `value`, in points, from the number of answers
+   * behind it (a floor: answers to the same prompt are not independent). null without answers.
+   */
+  margin?: number | null;
+  /** Visibility score only: true when `delta` is smaller than the two periods' combined margin, i.e. not a real change. */
+  deltaInNoise?: boolean;
 }
 /** A Kpi that can be undefined for the period (e.g. sentiment when the brand has no mentions): value and delta are then null. */
 export type NullableKpi = Kpi | { value: null; delta: null };
@@ -304,6 +381,8 @@ export interface Overview {
   sentimentBreakdown: { positive: number; neutral: number; negative: number }; // brand mention counts
   tiers: { tier: PromptTier; prompts: number; visibility: number }[];
   lastRun: Run | null;
+  /** What changed in the project during the period, oldest first (markers on the trend chart). */
+  events: ProjectEvent[];
   totals: { responses: number; prompts: number; runs: number };
 }
 
@@ -370,6 +449,21 @@ export type RecCategory = 'content' | 'technical' | 'sources' | 'reputation' | '
 export type RecStatus = 'open' | 'in_progress' | 'done' | 'dismissed';
 export type DraftKind = 'llms_txt' | 'comparison_page' | 'faq_page' | 'content_brief' | 'robots_txt' | 'schema_jsonld' | 'outreach_email';
 
+/** What a recommendation marked done was followed by: brand visibility before and since, on its prompts. */
+export interface RecommendationOutcome {
+  /** When it was marked done (ISO). */
+  doneAt: string;
+  /** 'prompts' = measured on the recommendation's related prompts; 'all' = every prompt (it has none of its own). */
+  scope: 'prompts' | 'all';
+  /** Brand visibility (0..1) over the 14 days before `doneAt`'s day, and from that day on; null without answers. */
+  before: number | null;
+  after: number | null;
+  answersBefore: number;
+  answersAfter: number;
+  /** True when there are too few answers since, or the change is inside the margin of error. */
+  inconclusive: boolean;
+}
+
 export interface Recommendation {
   key: string;                   // stable key (used for status)
   title: string;
@@ -383,6 +477,20 @@ export interface Recommendation {
   evidence: string[];
   relatedPromptIds: string[];
   draft?: { kind: DraftKind; params: Record<string, string> }; // "Generate with agent" button
+  /** Only on recommendations marked done. */
+  outcome?: RecommendationOutcome;
+}
+
+export type ProjectEventKind =
+  | 'draft_published' | 'recommendation_done' | 'audit' | 'competitor_added' | 'competitor_removed' | 'prompts_changed' | 'tracking_changed';
+
+/** Something that changed in a project, shown as a marker on trend charts. */
+export interface ProjectEvent {
+  id: string;
+  ts: string;
+  day: string;        // 'YYYY-MM-DD' (UTC)
+  kind: ProjectEventKind;
+  title: string;
 }
 
 export interface Draft {

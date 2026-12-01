@@ -1,11 +1,11 @@
 # ai visibility — UI & marketing copy
 
 > Source of truth for every word in the product and on the landing page.
-> The code version is `web/src/content/copy.ts` (`import { copy, fmt, plural, ordinal } from '@/content/copy'`). This file mirrors it for review. If the two ever disagree, `copy.ts` is what ships; change it there first, then update this file.
-> Voice rules come from `brand/ai/BRAND.md` §11 (the ai tool family guide; the old Overt guide is retired in `brand/retired/overt/`). When this file and the guide disagree, the guide wins.
+> The code version is `web/src/content/copy.ts` (`import { copy, fmt, plural } from '@/content/copy'`). This file covers the main strings for review, not every one: `copy.ts` holds the full set (newer areas such as batch checks, spend and IP verification are only partly listed here). If the two ever disagree, `copy.ts` is what ships; change it there first, then update this file.
+> Voice rules come from BRAND.md v1.1 §11 (the ai tool family guide; see `brand/README.md`). When this file and the guide disagree, the guide wins.
 
 **Reading this doc**
-- `{name}` marks a value filled in at runtime. Numbers arrive pre-formatted per brand/retired/overt/BRAND.md §4: `42`, `38%`, `4.2%`, `+6 pts`, `−3 pts`, `#2.4`, `12.5k`, `—` for no prior data.
+- `{name}` marks a value filled in at runtime. Numbers arrive pre-formatted per `web/src/lib/format.ts`: `42`, `38%`, `4.2%`, `+6 pts`, `−3 pts`, `#2.4`, `12.5k`, `—` for no prior data.
 - `one` / `other` pairs are singular and plural forms.
 - Enum labels are keyed by the exact values in `shared/types.ts` (`must_win`, `third_party`, `user_fetch`…).
 
@@ -27,7 +27,7 @@ Direct, exact, calm, on your side. Before you ship a string, check it against th
 9. Hedge claims about third parties ("tends to", "can"), never claims about ai visibility’s own numbers.
 10. Simulated data is always badged **Simulated**. Neutral, not alarming.
 11. Typographic punctuation: apostrophes ’, quotes “ ”, ellipsis …, ranges with an en dash (20–30), negative deltas with a true minus (−3 pts).
-12. No “we”, “us” or “our”. Say what the product does (“ai visibility tracks…”, “Every answer is searched for it”); the maker is Analitik İşler (`brand/ai/BRAND.md` §11).
+12. No “we”, “us” or “our”. Say what the product does (“ai visibility tracks…”, “Every answer is searched for it”); the maker is Analitik İşler (BRAND.md v1.1 §11).
 
 **Ten rewrites**
 
@@ -67,7 +67,7 @@ ai visibility shows how ChatGPT, Claude, Gemini and Perplexity describe your bra
 
 > For a small team, three options come up most: ==Acme==, Northwind and Globex. Acme is the quickest to set up and has the clearest pricing.
 
-Brand marking on **Acme** (tinted ground and brand-blue underline, BRAND §10.7). Chip: `Visibility 42 · +6 pts`
+Brand marking on **Acme** (tinted ground and an underline in the brand's series colour). Chip: `Visibility 42 · +6 pts`
 
 ### Engine strip
 
@@ -245,7 +245,7 @@ Landing nav: Product · How it works · FAQ · Open the demo
 | `simulatedBanner.cta` | Add API key |
 | `simulatedBanner.dismiss` | Hide for now |
 | `demoBanner.title` | Demo project |
-| `demoBanner.body` | A sample brand with 30 days of simulated answers, so you can explore every screen. |
+| `demoBanner.body` | A sample brand with 60 days of simulated answers, so you can explore every screen. |
 | `demoBanner.cta` | Start tracking your brand |
 
 ### Run check button
@@ -373,6 +373,8 @@ One button, five states: idle → queued → running → completed / partial / f
 | `intent.label` | Intent |
 | `intent.all` | All intents |
 | `vsPrior` | vs prior {days} days |
+| `margin` | ±{margin} |
+| `withinMargin` | Change is within the margin (±{margin}) |
 | `noPrior` | No prior period to compare |
 
 ### Metric labels
@@ -549,9 +551,9 @@ Each page: title, the question it answers, its empty state, then every other str
 | `fields.industry.help` | Points to the review sites and publications AI is likely to cite for you. |
 | `fields.market.label` | Market |
 | `fields.market.placeholder` | United States |
-| `fields.market.help` | Where your buyers are. Prompts and answers are scoped to this market. |
+| `fields.market.help` | Where your buyers are: a country name or code, like Germany or DE. Every engine is told the question comes from there. |
 | `fields.language.label` | Language |
-| `fields.language.help` | The language prompts are asked and answers are read in. |
+| `fields.language.help` | The language your prompts are written in. Suggested prompts and drafts are written in it too. |
 | `fields.competitorName.label` | Competitor name |
 | `fields.competitorName.placeholder` | Globex |
 | `fields.competitorDomain.label` | Website |
@@ -587,7 +589,7 @@ Each page: title, the question it answers, its empty state, then every other str
 | `competitors.add` | Add competitor |
 | `competitors.remove` | Remove {name} |
 | `competitors.empty` | No competitors yet. Add the brands buyers compare you with. |
-| `competitors.limitNote` | Charts show up to 7 competitors. Any more are grouped as Other. |
+| `competitors.limitNote` | Charts show up to 5 competitors. Any more are grouped as Other. |
 | `prompts.add` | Add prompt |
 | `prompts.paste` | Paste several |
 | `prompts.pasteHelp` | One prompt per line. The tier and intent you pick apply to all of them. |
@@ -641,14 +643,18 @@ Each page: title, the question it answers, its empty state, then every other str
 | `columns.answers` | Answers |
 | `columns.tier` | Tier |
 | `columns.prompts` | Prompts |
+| `quiet.title` | No answers for these filters |
+| `quiet.body` | No answers were collected for this period and engine. Choose a longer period or another engine, or run a new check. |
+| `changes.title` | What changed in this period |
+| `changes.help` | Dashed lines on the chart mark these days. Read a move in the score against what was done around it. |
 | `insights.behind` | You appear in {visibility} of answers. {leader} leads at {leaderVisibility}. |
-| `insights.leading` | You lead. {runnerUp} is next at {runnerUpVisibility}. |
+| `insights.alone` | You appear in {visibility} of answers. |
+| `insights.leading` | You appear in {visibility} of answers and lead. {runnerUp} is next at {runnerUpVisibility}. |
 | `insights.bestEngine` | Strongest on {engine} ({visibility}). Weakest on {weakEngine} ({weakVisibility}). |
 | `insights.notMentioned` | {engine} hasn’t mentioned you in this period. |
 | `insights.lostPrompts.one` | 1 prompt lost to a competitor. |
 | `insights.lostPrompts.other` | {count} prompts lost to competitors. |
 | `insights.seeLost` | See lost prompts |
-| `totals` | {responses} answers · {prompts} prompts · {runs} checks |
 | `viewAll` | View all |
 
 ### Prompts `/app/p/:id/prompts`
@@ -750,7 +756,7 @@ Each page: title, the question it answers, its empty state, then every other str
 | `removeDialog.cancel` | Keep tracking |
 | `colorNote` | Each competitor keeps its color on every chart. |
 | `otherBucket` | Other |
-| `otherNote` | Charts show your top 7 competitors by share of voice. The rest are grouped as Other. |
+| `otherNote` | Charts show your top 5 competitors by share of voice. The rest are grouped as Other. |
 
 ### Sources `/app/p/:id/sources`
 
@@ -829,9 +835,11 @@ Each page: title, the question it answers, its empty state, then every other str
 | `detail.mentionContext` | Context |
 | `detail.copyAnswer` | Copy answer |
 | `detail.openSource` | Open source |
+| `detail.analysis` | Brands and sentiment |
+| `detail.analysisBy.rules` | Matched by name |
+| `detail.analysisBy.model` | Checked by the analysis engine |
 | `detail.prev` | Previous answer |
 | `detail.next` | Next answer |
-| `detail.error` | {engine} didn’t return an answer. {error} |
 
 ### Diagnose `/app/p/:id/diagnose`
 
@@ -890,6 +898,11 @@ Each page: title, the question it answers, its empty state, then every other str
 | `doneEmpty` | Nothing marked done yet. Finished actions show up here. |
 | `allDone.title` | All open actions handled |
 | `allDone.body` | New actions appear as fresh answers come in. |
+| `outcome.prompts` | Marked done {date}. Visibility on its prompts: {before} before, {after} since ({answers} answers). |
+| `outcome.all` | Marked done {date}. Visibility across all prompts: {before} before, {after} since ({answers} answers). |
+| `outcome.inconclusive` | Too few answers since then, or a change inside the margin of error. Check again after more checks. |
+| `outcome.noBaseline` | Marked done {date}. No answers from the two weeks before to compare with. |
+| `outcome.caveat` | Other changes in the same weeks also move this number. |
 | `draftsEmpty.title` | No drafts yet |
 | `draftsEmpty.body` | Pick an action and draft it with the agent. Drafts wait here for your review. |
 | `draftsEmpty.cta` | New draft |
@@ -933,14 +946,16 @@ Each page: title, the question it answers, its empty state, then every other str
 | `columns.time` | Time |
 | `columns.userAgent` | User agent |
 | `columns.ip` | IP |
-| `columns.verified` | Verified |
+| `columns.verified` | IP check |
 | `columns.source` | Source |
 | `missedSource.sitemap` | Sitemap |
 | `missedSource.known` | Seen before |
-| `verified.yes` | Verified |
-| `verified.no` | Unverified |
-| `verified.yesTooltip` | IP matches the operator’s published ranges for this agent. |
-| `verified.noTooltip` | Identified by user agent. IP not confirmed against the operator’s published ranges. |
+| `verification.verified.label` | Verified |
+| `verification.verified.tooltip` | IP is in the ranges the operator publishes for this agent. |
+| `verification.unverified.label` | Unverified |
+| `verification.unverified.tooltip` | Identified by user agent only. There was no IP to check, or this agent has no published IP list. |
+| `verification.spoofed.label` | Spoofed |
+| `verification.spoofed.tooltip` | Claims to be this agent, but the IP is outside the operator’s published ranges. Left out of your totals. |
 | `eventSource.ingest` | Server snippet |
 | `eventSource.log_upload` | Log upload |
 | `eventSource.pixel` | Referral script |
@@ -958,8 +973,9 @@ Each page: title, the question it answers, its empty state, then every other str
 | `upload.placeholder` | Paste log lines here |
 | `upload.submit` | Read log |
 | `upload.reading` | Reading log… |
-| `upload.result` | Read {parsed} lines: {bots} AI crawler visits, {referrals} AI referrals, {skipped} skipped. |
+| `upload.result` | Read {parsed} lines · AI crawler visits: {bots} · AI referrals: {referrals} · Skipped: {skipped} |
 | `upload.nothingFound` | No AI agent or AI referral hits in that log. |
+| `upload.alreadyImported` | Nothing new. All {duplicates} AI hits in that log were imported before. |
 
 ### AI traffic `/app/p/:id/traffic`
 
@@ -1073,7 +1089,7 @@ Each page: title, the question it answers, its empty state, then every other str
 | `sections.api` | Ingest API |
 | `sections.apiBody` | POST one event or an array as JSON. Each event needs a user agent. |
 | `sections.siteKey` | Site key |
-| `sections.siteKeyBody` | Identifies this project. It’s visible in your tracking script and can only send events, not read them. |
+| `sections.siteKeyBody` | Public. It sits in your referral script and can only report visits from AI assistants, nothing else. |
 | `snippetTabs` | Platform |
 | `copy` | Copy snippet |
 | `copied` | Copied |
@@ -1113,7 +1129,7 @@ Each page: title, the question it answers, its empty state, then every other str
 | `sections.models` | Models |
 | `sections.modelsBody` | Override the model used for live checks. Leave blank for the default. |
 | `sections.analysis` | Analysis engine |
-| `sections.analysisBody` | Writes prompt suggestions and agent drafts. Defaults to the first live engine. |
+| `sections.analysisBody` | Writes prompt suggestions and agent drafts, and can check brands and sentiment in answers. Defaults to the first live engine. |
 | `key.label` | {vendor} API key |
 | `key.placeholder` | Paste key |
 | `key.save` | Save key |
@@ -1132,6 +1148,27 @@ Each page: title, the question it answers, its empty state, then every other str
 | `analysis.none` | None: suggestions and drafts use templates |
 | `analysis.current` | {engine} is writing suggestions and drafts. |
 | `saved` | Workspace settings saved. |
+
+#### Notifications
+
+| Key | Text |
+|---|---|
+| `sections.notifications` | Notifications |
+| `sections.notificationsBody` | ai visibility posts a JSON message to one webhook when something needs attention. |
+| `notifications.urlLabel` | Webhook URL |
+| `notifications.urlHint` | A public https address that accepts a JSON POST. Leave empty to turn notifications off. |
+| `notifications.urlSet` | Set to {url}. Paste a new address to replace it. |
+| `notifications.save` | Save webhook |
+| `notifications.test` | Send test |
+| `notifications.testOk` | The webhook accepted the test message. |
+| `notifications.testFailed` | The test message wasn’t delivered |
+| `notifications.eventsLabel` | Send a message when |
+| `notifications.events.visibility_drop.label` | Visibility drops |
+| `notifications.events.check_failed.label` | A check fails |
+| `notifications.events.new_agent.label` | A new AI agent appears |
+| `notifications.events.budget_reached.label` | The monthly budget is reached |
+| `notifications.lastOk` | Last message delivered {when}. |
+| `notifications.lastFailed` | Last message failed {when}: {error} |
 
 ---
 
