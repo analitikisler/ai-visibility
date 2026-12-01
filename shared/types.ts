@@ -52,6 +52,8 @@ export interface SettingsView {
   analysisEnginePreference?: EngineId | null;
   /** Cost controls (see UsageView for spend). */
   cost?: CostSettings;
+  /** How mention sentiment is scored. */
+  sentiment?: SentimentSettings;
 }
 export interface SettingsUpdate {
   keys?: Record<string, string | null>;   // null/'' clears
@@ -59,6 +61,36 @@ export interface SettingsUpdate {
   /** Preferred analysis engine (setting ANALYSIS_ENGINE); null clears (= first live engine). */
   analysisEngine?: EngineId | null;
   cost?: Partial<CostSettings>;
+  sentimentScorer?: SentimentScorer;
+}
+
+// ---------- Sentiment scoring ----------
+
+/** 'lexicon': built-in word lists (free, English and Turkish). 'claude': Claude reads each answer (any language, billed). */
+export type SentimentScorer = 'lexicon' | 'claude';
+
+export interface SentimentSettings {
+  scorer: SentimentScorer;
+  /** Claude model used when scorer is 'claude'. */
+  model: string;
+  /** An Anthropic API key is set, so Claude scoring can run. */
+  available: boolean;
+  /** Answers waiting for Claude across all projects. */
+  pending: number;
+}
+
+/** GET /api/projects/:id/sentiment and POST /api/projects/:id/sentiment/rescore */
+export interface ProjectSentimentStatus {
+  scorer: SentimentScorer;
+  available: boolean;
+  model: string;
+  /** Live answers naming a tracked entity, by who scored them. */
+  scored: number;
+  pending: number;
+  /** Scored by the word lists only (includes answers Claude could not rate). */
+  unscored: number;
+  /** Estimated cost of scoring the `unscored` answers with Claude, at list prices. */
+  estimateUsd: number;
 }
 
 // ---------- Cost controls & usage ----------

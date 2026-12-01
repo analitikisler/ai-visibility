@@ -4,12 +4,13 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { normalizeDomain } from '../analysis/citations.ts';
-import { ENGINE_IDS } from '../engines/catalog.ts';
+import { claudeSentiment, ENGINE_IDS } from '../engines/catalog.ts';
 import {
   addCompetitors, createProject, createPrompts, deleteCompetitor, deleteProject, deletePrompt, getProject, listCompetitors,
   listProjects, listPrompts, suggestProject, updateCompetitor, updateProject, updatePrompt,
 } from '../services/projects.ts';
 import { seedDemo } from '../services/seed.ts';
+import { projectSentimentStatus, queueProjectSentiment } from '../services/sentiment.ts';
 
 // ---------------------------------------------------------------- shared request helpers (used by Core's route modules)
 
@@ -153,6 +154,16 @@ app.put('/prompts/:pid', async (c) => {
 app.delete('/prompts/:pid', (c) => {
   if (!deletePrompt(c.req.param('pid'))) throw notFound('Prompt');
   return c.json({ ok: true });
+});
+
+// Claude-scored sentiment for this project: how many answers it has rated, and re-scoring the ones it has not.
+app.get('/projects/:id/sentiment', (c) => c.json(projectSentimentStatus(projectOr404(c.req.param('id')).id)));
+
+app.post('/projects/:id/sentiment/rescore', (c) => {
+  const p = projectOr404(c.req.param('id'));
+  if (!claudeSentiment()) throw new HTTPException(409, { message: 'Turn on Claude sentiment scoring in Workspace settings first (it needs an Anthropic API key)' });
+  queueProjectSentiment(p.id);
+  return c.json(projectSentimentStatus(p.id));
 });
 
 app.post('/demo/seed', (c) => c.json(seedDemo(), 201));

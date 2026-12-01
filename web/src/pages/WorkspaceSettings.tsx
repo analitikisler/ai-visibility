@@ -3,7 +3,7 @@
 // Keys live in the app's local database; the server only ever returns them masked.
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { AlertTriangle, DollarSign, FlaskConical, Info, KeyRound, Lock, PauseCircle, PiggyBank, RotateCcw, Trash2, type LucideIcon } from 'lucide-react';
-import type { CostSettings, EngineId, EngineInfo, RunMode, SettingsUpdate, SettingsView, UsageView } from '@shared/types';
+import type { CostSettings, EngineId, EngineInfo, RunMode, SentimentScorer, SettingsUpdate, SettingsView, UsageView } from '@shared/types';
 import { StackedAreaChart } from '@/components/charts';
 import {
   Button,
@@ -222,6 +222,39 @@ function AnalysisCard({ engines, settings }: { engines: EngineInfo[]; settings: 
             {pickedInfo && pickedInfo.mode !== 'live' ? fmt(W.analysisNotLive, { engine: pickedInfo.name }) : current ? fmt(W.analysis.current, { engine: current.name }) : null}
           </p>
         )}
+      </div>
+    </Card>
+  );
+}
+
+/** Who rates mention sentiment: the free word lists, or Claude reading each live answer. */
+function SentimentCard({ settings }: { settings: SettingsView }) {
+  const save = useSave();
+  const s = settings.sentiment;
+  const [chosen, setChosen] = useState<SentimentScorer>(s?.scorer ?? 'lexicon');
+  useEffect(() => setChosen(s?.scorer ?? 'lexicon'), [s?.scorer]);
+  if (!s) return null;
+  const T = W.sentiment;
+  return (
+    <Card>
+      <CardHeader title={W.sections.sentiment} subtitle={W.sections.sentimentBody} />
+      <div className="space-y-3 p-4">
+        <Select<string>
+          label={T.label}
+          value={chosen}
+          onChange={(v) => {
+            const next: SentimentScorer = v === 'claude' ? 'claude' : 'lexicon';
+            setChosen(next);
+            void save({ sentimentScorer: next }, W.saved);
+          }}
+          options={[
+            { value: 'lexicon', label: T.lexicon },
+            { value: 'claude', label: s.available ? fmt(T.claude, { model: s.model }) : T.claudeNoKey },
+          ]}
+          wrapperClassName="max-w-sm"
+        />
+        <p className="text-[13px] text-text-muted">{chosen === 'lexicon' ? T.lexiconNote : s.available ? T.claudeNote : T.noKeyNote}</p>
+        {chosen === 'claude' && s.available && s.pending > 0 && <p className="text-[13px] text-text-muted tnum">{plural(s.pending, T.pending)}</p>}
       </div>
     </Card>
   );
@@ -623,8 +656,9 @@ export default function WorkspaceSettingsPage() {
               ))}
             </ul>
           </Card>
-          <div>
+          <div className="space-y-4">
             <AnalysisCard engines={list} settings={s} />
+            <SentimentCard settings={s} />
           </div>
         </div>
       </div>

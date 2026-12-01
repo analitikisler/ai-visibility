@@ -1,11 +1,12 @@
-// Settings (API keys, model overrides, analysis engine) and the engine catalog.
+// Settings (API keys, model overrides, analysis engine, sentiment scorer) and the engine catalog.
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { getSetting, secret, setSetting } from '../db/index.ts';
 import type { SettingsView } from '../../../shared/types.ts';
-import { ANALYSIS_ENGINE_SETTING, analysisEngine, ENGINE_IDS, ENGINES, engineModel, listEngines } from '../engines/catalog.ts';
+import { ANALYSIS_ENGINE_SETTING, analysisEngine, ENGINE_IDS, ENGINES, engineModel, listEngines, SENTIMENT_SCORER_SETTING } from '../engines/catalog.ts';
 import { readJson, validate } from './projects.ts';
 import { costSettings, updateCostSettings } from '../services/cost.ts';
+import { kickSentiment, sentimentSettings } from '../services/sentiment.ts';
 import { getUsage } from '../services/usage.ts';
 
 const KEY_SETTINGS = ENGINES.map((e) => e.keySetting) as [string, ...string[]];
@@ -17,6 +18,7 @@ const SettingsUpdateSchema = z.object({
   keys: z.partialRecord(z.enum(KEY_SETTINGS), z.string().trim().max(500).regex(/^[\x21-\x7e]*$/, 'API keys can only contain printable characters without spaces').nullable()).optional(),
   models: z.partialRecord(z.enum(MODEL_SETTINGS), z.string().trim().max(120).regex(/^[\w.:@/-]*$/, 'invalid model id')).optional(),
   analysisEngine: z.enum(ENGINE_IDS).nullable().optional(),
+  sentimentScorer: z.enum(['lexicon', 'claude']).optional(),
   cost: z.object({
     monthlyBudgetUsd: z.number().min(0).max(100_000).optional(),
     scheduledMode: z.enum(['realtime', 'batch']).optional(),
@@ -47,6 +49,7 @@ function settingsView(): SettingsView {
     analysisEngine: analysisEngine(),
     analysisEnginePreference: ENGINE_IDS.find((id) => id === preferred) ?? null,
     cost: costSettings(),
+    sentiment: sentimentSettings(),
   };
 }
 
@@ -60,6 +63,11 @@ app.put('/settings', async (c) => {
   for (const [key, value] of Object.entries(body.models ?? {})) setSetting(key, value || null);
   if (body.analysisEngine !== undefined) setSetting(ANALYSIS_ENGINE_SETTING, body.analysisEngine);
   if (body.cost) updateCostSettings(body.cost);
+  if (body.sentimentScorer !== undefined) {
+    setSetting(SENTIMENT_SCORER_SETTING, body.sentimentScorer === 'claude' ? 'claude' : null);
+    // Answers queued while it was off (or before a key was set) start being rated right away.
+    if (body.sentimentScorer === 'claude') kickSentiment();
+  }
   return c.json(settingsView());
 });
 

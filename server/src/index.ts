@@ -23,6 +23,7 @@ import audit from './routes/audit.ts';
 import crawlers from './routes/crawlers.ts';
 import ingest from './routes/ingest.ts';
 import { startScheduler } from './services/scheduler.ts';
+import { startSentimentWorker } from './services/sentiment.ts';
 import { backfillIngestTokens, rescoreNewSentimentLanguages } from './services/projects.ts';
 import { startIpVerification } from './crawlers/verify.ts';
 
@@ -134,6 +135,7 @@ const server = serve({ fetch: app.fetch, port: PORT }, (info) => {
     console.error('[sentiment] could not re-score stored answers', err);
   }
   startScheduler();
+  startSentimentWorker();
   startIpVerification();
 });
 

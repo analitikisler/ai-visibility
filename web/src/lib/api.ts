@@ -37,6 +37,7 @@ import type {
   Report,
   Run,
   RunMode,
+  ProjectSentimentStatus,
   SettingsUpdate,
   SettingsView,
   SourcesView,
@@ -205,6 +206,8 @@ export const api = {
   deleteProject: (id: string) => http.del(`/projects/${id}`),
   suggestProject: (body: { name: string; domain: string; description?: string }) => http.post<ProjectSuggestion>('/projects/suggest', body),
   seedDemo: () => http.post<Project>('/demo/seed'),
+  getProjectSentiment: (id: string) => http.get<ProjectSentimentStatus>(`/projects/${id}/sentiment`),
+  rescoreProjectSentiment: (id: string) => http.post<ProjectSentimentStatus>(`/projects/${id}/sentiment/rescore`),
 
   // competitors
   listCompetitors: (projectId: string) => http.get<Competitor[]>(`/projects/${projectId}/competitors`),
@@ -293,6 +296,7 @@ export const qk = {
   project: (id: string) => ['p', id, 'detail'] as const,
   projectAll: (id: string) => ['p', id] as const,
   competitors: (id: string) => ['p', id, 'competitors'] as const,
+  sentiment: (id: string) => ['p', id, 'sentiment'] as const,
   prompts: (id: string) => ['p', id, 'prompts'] as const,
   runs: (id: string) => ['p', id, 'runs'] as const,
   run: (rid: string) => ['run', rid] as const,
@@ -463,6 +467,8 @@ export function useUpdateSettings() {
       void qc.invalidateQueries({ queryKey: qk.engines });
       // The monthly budget is part of the usage view.
       if (body.cost) void qc.invalidateQueries({ queryKey: qk.usageAll });
+      // Each project's sentiment card shows which scorer is on.
+      if (body.sentimentScorer) void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'p' && q.queryKey[2] === 'sentiment' });
     },
   });
 }
@@ -502,6 +508,22 @@ export function useDeleteProject() {
 }
 
 export const useSuggestProject = () => useMutation({ mutationFn: api.suggestProject });
+
+/** Claude sentiment progress for a project; polls while answers are still waiting. */
+export const useProjectSentiment = (id: string) =>
+  useQuery({
+    queryKey: qk.sentiment(id),
+    queryFn: () => api.getProjectSentiment(id),
+    refetchInterval: (q) => ((q.state.data?.pending ?? 0) > 0 ? 4000 : false),
+  });
+
+export function useRescoreSentiment(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.rescoreProjectSentiment(id),
+    onSuccess: (data) => qc.setQueryData(qk.sentiment(id), data),
+  });
+}
 
 /** Creates the demo project; returns it so the caller can navigate to its overview. */
 export function useSeedDemo() {

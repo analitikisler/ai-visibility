@@ -1,13 +1,15 @@
 // Live engine smoke test: one real prompt per engine that has an API key (from .env or Workspace settings).
-// Usage (from repo root):  npm run check:live [-- --engine claude] [-- --prompt "..."] [-- --project <id>] [-- --completion]
+// Usage (from repo root):  npm run check:live [-- --engine claude] [-- --prompt "..."] [-- --project <id>] [-- --completion] [-- --sentiment]
 // Prints status, model, latency, answer preview, citations and detected mentions. Keys are never printed.
 // Exits 1 when any live engine fails, so it can gate a deploy.
 import '../env.ts';
 import { parseArgs } from 'node:util';
 import { dayOf, id, insert, nowIso } from '../db/index.ts';
 import { analyzeAnswer } from '../analysis/analyze.ts';
+import { rateSentiment } from '../engines/anthropic.ts';
 import { ask, complete } from '../engines/index.ts';
-import { ENGINES, engineKey, engineModel } from '../engines/catalog.ts';
+import { ENGINES, engineKey, engineModel, sentimentModel } from '../engines/catalog.ts';
+import { estimateCostUsd } from '../engines/pricing.ts';
 import { getProject, listProjects } from '../services/projects.ts';
 import type { EngineId, Project } from '../../../shared/types.ts';
 
@@ -18,6 +20,8 @@ const { values } = parseArgs({
     project: { type: 'string' },
     /** Also test a plain completion (drafts, suggestions) per engine. */
     completion: { type: 'boolean', default: false },
+    /** Also test Claude sentiment scoring on a sample comparison (needs the Anthropic key; works whether or not it is switched on). */
+    sentiment: { type: 'boolean', default: false },
   },
 });
 
@@ -69,6 +73,35 @@ async function checkEngine(engine: EngineId, project: Project | null): Promise<b
   return true;
 }
 
+/** One real rating call on a comparison the word lists get wrong: the cheaper brand must come out ahead. */
+async function checkSentiment(): Promise<boolean> {
+  const apiKey = engineKey('claude');
+  if (!apiKey) {
+    console.log('○ Sentiment   skipped (no Anthropic key)');
+    return true;
+  }
+  const model = sentimentModel();
+  const sample = "Acme'nin tarifeleri pahalı; aynı paket Globex'te çok daha ucuza bulunabiliyor ve müşteri hizmetleri de daha iyi.";
+  try {
+    const started = Date.now();
+    const r = await rateSentiment(sample, [{ id: 'acme', name: 'Acme', aliases: [] }, { id: 'globex', name: 'Globex', aliases: [] }], { apiKey, model });
+    const cost = estimateCostUsd('claude', r.model, r.usage, { batch: false });
+    insert('llm_usage', {
+      id: id('use'), project_id: null, engine: 'claude', model: r.model, purpose: 'live-check', input_tokens: r.usage.inputTokens,
+      output_tokens: r.usage.outputTokens, cached_tokens: r.usage.cachedTokens, cost_usd: cost, day: dayOf(), created_at: nowIso(),
+    });
+    const acme = r.ratings.get('acme');
+    const globex = r.ratings.get('globex');
+    const right = !!acme?.endsWith('negative') && !!globex?.endsWith('positive');
+    console.log(`${right ? '✓' : '✗'} Sentiment   ${r.model} · ${Date.now() - started} ms · ${r.usage.inputTokens} in · ${r.usage.outputTokens} out · $${cost.toFixed(5)}`);
+    console.log(`    “${oneLine(sample, 110)}”\n    Acme: ${acme ?? 'no rating'} · Globex: ${globex ?? 'no rating'}${right ? '' : '  (expected Acme negative, Globex positive)'}`);
+    return right;
+  } catch (err) {
+    console.log(`✗ Sentiment   ${model}\n    ${oneLine(err instanceof Error ? err.message : String(err), 300)}`);
+    return false;
+  }
+}
+
 const project = pickProject();
 const ids = (values.engine ? [values.engine] : ENGINES.map((e) => e.id)) as EngineId[];
 const unknown = ids.filter((e) => !ENGINES.some((x) => x.id === e));
@@ -80,6 +113,7 @@ if (unknown.length) {
 console.log(`Live check · prompt: “${oneLine(values.prompt!, 90)}”${project ? ` · matching against ${project.name}` : ''}\n`);
 let ok = true;
 for (const id of ids) ok = (await checkEngine(id, project)) && ok;
+if (values.sentiment) ok = (await checkSentiment()) && ok;
 const live = ids.filter((e) => engineKey(e));
 console.log(`\n${live.length} live engine${live.length === 1 ? '' : 's'} checked${live.length ? ` (${live.map(engineModel).join(', ')})` : ' — add keys to .env or Workspace settings'}.`);
 process.exit(ok ? 0 : 1);
