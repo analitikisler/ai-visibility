@@ -48,6 +48,11 @@ ensureColumns('runs', {
   // Answers per prompt × engine this check set out to collect.
   samples: 'INTEGER NOT NULL DEFAULT 1',
 });
+// Claude-scored sentiment (services/sentiment.ts): who scored each mention, and where each answer is in the queue
+// (NULL = word list only, 'pending' = waiting for Claude, 'done' = scored by Claude, 'failed' = Claude could not rate it).
+ensureColumns('mentions', { sentiment_source: "TEXT NOT NULL DEFAULT 'lexicon'" });
+ensureColumns('responses', { sentiment_state: 'TEXT' });
+db.exec("CREATE INDEX IF NOT EXISTS idx_responses_sentiment_pending ON responses(created_at) WHERE sentiment_state = 'pending'");
 
 // ---------- helpers ----------
 

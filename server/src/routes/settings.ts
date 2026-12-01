@@ -1,13 +1,14 @@
-// Settings (API keys, model overrides, analysis engine) and the engine catalog.
+// Settings (API keys, model overrides, analysis engine, sentiment scorer) and the engine catalog.
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { getSetting, secret, setSetting } from '../db/index.ts';
 import type { SettingsView } from '../../../shared/types.ts';
-import { ANALYSIS_ENGINE_SETTING, analysisEngine, ENGINE_IDS, ENGINES, engineModel, listEngines } from '../engines/catalog.ts';
+import { ANALYSIS_ENGINE_SETTING, analysisEngine, ENGINE_IDS, ENGINES, engineModel, listEngines, SENTIMENT_SCORER_SETTING } from '../engines/catalog.ts';
 import { analysisMode, setAnalysisMode } from '../analysis/refine.ts';
 import { readJson, validate } from './projects.ts';
 import { costSettings, MAX_SAMPLES, updateCostSettings } from '../services/cost.ts';
 import { NOTIFICATION_KINDS, notificationSettings, sendTestNotification, updateNotificationSettings } from '../services/notify.ts';
+import { kickSentiment, sentimentSettings, testClaudeSentiment } from '../services/sentiment.ts';
 import { getUsage } from '../services/usage.ts';
 
 const KEY_SETTINGS = ENGINES.map((e) => e.keySetting) as [string, ...string[]];
@@ -20,6 +21,7 @@ const SettingsUpdateSchema = z.object({
   models: z.partialRecord(z.enum(MODEL_SETTINGS), z.string().trim().max(120).regex(/^[\w.:@/-]*$/, 'invalid model id')).optional(),
   analysisEngine: z.enum(ENGINE_IDS).nullable().optional(),
   analysisMode: z.enum(['rules', 'model']).optional(),
+  sentimentScorer: z.enum(['lexicon', 'claude']).optional(),
   cost: z.object({
     monthlyBudgetUsd: z.number().min(0).max(100_000).optional(),
     scheduledMode: z.enum(['realtime', 'batch']).optional(),
@@ -57,6 +59,7 @@ function settingsView(): SettingsView {
     analysisMode: analysisMode(),
     cost: costSettings(),
     notifications: notificationSettings(),
+    sentiment: sentimentSettings(),
   };
 }
 
@@ -72,11 +75,19 @@ app.put('/settings', async (c) => {
   if (body.analysisMode !== undefined) setAnalysisMode(body.analysisMode);
   if (body.cost) updateCostSettings(body.cost);
   if (body.notifications) updateNotificationSettings(body.notifications);
+  if (body.sentimentScorer !== undefined) {
+    setSetting(SENTIMENT_SCORER_SETTING, body.sentimentScorer === 'claude' ? 'claude' : null);
+    // Answers queued while it was off (or before a key was set) start being rated right away.
+    if (body.sentimentScorer === 'claude') kickSentiment();
+  }
   return c.json(settingsView());
 });
 
 /** Sends a test payload to the webhook now and reports how it went (also stored as the last delivery). */
 app.post('/settings/notifications/test', async (c) => c.json(await sendTestNotification()));
+
+// One real Claude rating call on a built-in sample, to prove the key and model before switching Claude scoring on.
+app.post('/settings/sentiment-test', async (c) => c.json(await testClaudeSentiment()));
 
 app.get('/engines', (c) => c.json(listEngines()));
 

@@ -60,6 +60,27 @@ export function analysisEngine(): EngineId | null {
   return live[0] ?? null;
 }
 
+export const SENTIMENT_SCORER_SETTING = 'SENTIMENT_SCORER';
+export const SENTIMENT_MODEL_SETTING = 'SENTIMENT_MODEL';
+/** Sentiment is a short classification per answer, so the smallest current Claude model is the default. */
+export const DEFAULT_SENTIMENT_MODEL = 'claude-haiku-5-5';
+
+export function sentimentModel(): string {
+  return getSetting(SENTIMENT_MODEL_SETTING) || process.env[SENTIMENT_MODEL_SETTING]?.trim() || DEFAULT_SENTIMENT_MODEL;
+}
+
+/** Which scorer the workspace chose: the built-in word lists (default, free) or Claude. */
+export function sentimentScorer(): 'lexicon' | 'claude' {
+  return (getSetting(SENTIMENT_SCORER_SETTING) ?? process.env[SENTIMENT_SCORER_SETTING]) === 'claude' ? 'claude' : 'lexicon';
+}
+
+/** Key and model for Claude-scored sentiment, or null when it is off or no Anthropic key is set. */
+export function claudeSentiment(): { apiKey: string; model: string } | null {
+  if (sentimentScorer() !== 'claude') return null;
+  const apiKey = engineKey('claude');
+  return apiKey ? { apiKey, model: sentimentModel() } : null;
+}
+
 export function listEngines(): EngineInfo[] {
   return ENGINES.map((e) => {
     const mode = engineMode(e.id);

@@ -79,7 +79,11 @@ export async function refineResponse(project: Project, responseId: string): Prom
         position++;
         if (v) {
           const sentiment = Math.round(Math.max(-1, Math.min(1, v.sentiment)) * 1000) / 1000;
-          run('UPDATE mentions SET position = ?, sentiment = ?, sentiment_label = ? WHERE id = ?', [position, sentiment, labelSentiment(sentiment), m.id]);
+          // A rating from the dedicated sentiment scorer (services/sentiment.ts) outranks this one, whichever ran first.
+          run(`UPDATE mentions SET position = ?,
+               sentiment = CASE WHEN sentiment_source = 'llm' THEN sentiment ELSE ? END,
+               sentiment_label = CASE WHEN sentiment_source = 'llm' THEN sentiment_label ELSE ? END WHERE id = ?`,
+            [position, sentiment, labelSentiment(sentiment), m.id]);
         } else run('UPDATE mentions SET position = ? WHERE id = ?', [position, m.id]);
         if (m.entity_type === 'brand') brand = { position, sentiment: get<{ s: number }>('SELECT sentiment s FROM mentions WHERE id = ?', [m.id])!.s };
       }
