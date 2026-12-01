@@ -62,6 +62,43 @@ export function queueProjectSentiment(projectId: string): number {
   return Number(changed.changes);
 }
 
+export interface SentimentTestResult {
+  ok: boolean;
+  model: string;
+  /** The sample answer and what Claude made of it; a correct reading has `acme` negative and `globex` positive. */
+  sample?: string;
+  ratings?: Record<string, SentimentLevel>;
+  usage?: { inputTokens: number; outputTokens: number; costUsd: number };
+  error?: string;
+}
+
+/**
+ * One real rating call on a comparison the word lists get wrong (the cheaper brand must come out ahead). It works
+ * whether or not Claude scoring is switched on, so the call can be proven before any answer is queued.
+ */
+export async function testClaudeSentiment(): Promise<SentimentTestResult> {
+  const model = sentimentModel();
+  const apiKey = engineKey('claude');
+  if (!apiKey) return { ok: false, model, error: 'No Anthropic API key is set' };
+  const sample = "Acme'nin tarifeleri pahalı; aynı paket Globex'te çok daha ucuza bulunabiliyor ve müşteri hizmetleri de daha iyi.";
+  try {
+    assertBudget(estimateUsd(sample.length, model));
+    const r = await rateSentiment(sample, [{ id: 'acme', name: 'Acme', aliases: [] }, { id: 'globex', name: 'Globex', aliases: [] }], { apiKey, model });
+    const costUsd = estimateCostUsd('claude', r.model, r.usage, { batch: false });
+    insert('llm_usage', {
+      id: id('use'), project_id: null, engine: 'claude', model: r.model, purpose: 'sentiment-test', input_tokens: r.usage.inputTokens,
+      output_tokens: r.usage.outputTokens, cached_tokens: r.usage.cachedTokens, cost_usd: costUsd, day: dayOf(), created_at: nowIso(),
+    });
+    const ratings = Object.fromEntries(r.ratings);
+    return {
+      ok: !!ratings.acme?.endsWith('negative') && !!ratings.globex?.endsWith('positive'),
+      model: r.model, sample, ratings, usage: { inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, costUsd },
+    };
+  } catch (err) {
+    return { ok: false, model, sample, error: redactSecrets(String((err as Error)?.message ?? err), [apiKey]).slice(0, 400) };
+  }
+}
+
 type Rater = typeof rateSentiment;
 interface Pending { id: string; project_id: string; text: string }
 

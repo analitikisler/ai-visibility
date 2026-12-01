@@ -6,11 +6,10 @@ import '../env.ts';
 import { parseArgs } from 'node:util';
 import { dayOf, id, insert, nowIso } from '../db/index.ts';
 import { analyzeAnswer } from '../analysis/analyze.ts';
-import { rateSentiment } from '../engines/anthropic.ts';
 import { ask, complete } from '../engines/index.ts';
-import { ENGINES, engineKey, engineModel, sentimentModel } from '../engines/catalog.ts';
-import { estimateCostUsd } from '../engines/pricing.ts';
+import { ENGINES, engineKey, engineModel } from '../engines/catalog.ts';
 import { getProject, listProjects } from '../services/projects.ts';
+import { testClaudeSentiment } from '../services/sentiment.ts';
 import type { EngineId, Project } from '../../../shared/types.ts';
 
 const { values } = parseArgs({
@@ -75,31 +74,19 @@ async function checkEngine(engine: EngineId, project: Project | null): Promise<b
 
 /** One real rating call on a comparison the word lists get wrong: the cheaper brand must come out ahead. */
 async function checkSentiment(): Promise<boolean> {
-  const apiKey = engineKey('claude');
-  if (!apiKey) {
+  if (!engineKey('claude')) {
     console.log('○ Sentiment   skipped (no Anthropic key)');
     return true;
   }
-  const model = sentimentModel();
-  const sample = "Acme'nin tarifeleri pahalı; aynı paket Globex'te çok daha ucuza bulunabiliyor ve müşteri hizmetleri de daha iyi.";
-  try {
-    const started = Date.now();
-    const r = await rateSentiment(sample, [{ id: 'acme', name: 'Acme', aliases: [] }, { id: 'globex', name: 'Globex', aliases: [] }], { apiKey, model });
-    const cost = estimateCostUsd('claude', r.model, r.usage, { batch: false });
-    insert('llm_usage', {
-      id: id('use'), project_id: null, engine: 'claude', model: r.model, purpose: 'live-check', input_tokens: r.usage.inputTokens,
-      output_tokens: r.usage.outputTokens, cached_tokens: r.usage.cachedTokens, cost_usd: cost, day: dayOf(), created_at: nowIso(),
-    });
-    const acme = r.ratings.get('acme');
-    const globex = r.ratings.get('globex');
-    const right = !!acme?.endsWith('negative') && !!globex?.endsWith('positive');
-    console.log(`${right ? '✓' : '✗'} Sentiment   ${r.model} · ${Date.now() - started} ms · ${r.usage.inputTokens} in · ${r.usage.outputTokens} out · $${cost.toFixed(5)}`);
-    console.log(`    “${oneLine(sample, 110)}”\n    Acme: ${acme ?? 'no rating'} · Globex: ${globex ?? 'no rating'}${right ? '' : '  (expected Acme negative, Globex positive)'}`);
-    return right;
-  } catch (err) {
-    console.log(`✗ Sentiment   ${model}\n    ${oneLine(err instanceof Error ? err.message : String(err), 300)}`);
+  const started = Date.now();
+  const r = await testClaudeSentiment();
+  if (r.error) {
+    console.log(`✗ Sentiment   ${r.model}\n    ${oneLine(r.error, 300)}`);
     return false;
   }
+  console.log(`${r.ok ? '✓' : '✗'} Sentiment   ${r.model} · ${Date.now() - started} ms · ${r.usage?.inputTokens} in · ${r.usage?.outputTokens} out · $${(r.usage?.costUsd ?? 0).toFixed(5)}`);
+  console.log(`    “${oneLine(r.sample ?? '', 110)}”\n    Acme: ${r.ratings?.acme ?? 'no rating'} · Globex: ${r.ratings?.globex ?? 'no rating'}${r.ok ? '' : '  (expected Acme negative, Globex positive)'}`);
+  return r.ok;
 }
 
 const project = pickProject();

@@ -6,7 +6,7 @@ import type { SettingsView } from '../../../shared/types.ts';
 import { ANALYSIS_ENGINE_SETTING, analysisEngine, ENGINE_IDS, ENGINES, engineModel, listEngines, SENTIMENT_SCORER_SETTING } from '../engines/catalog.ts';
 import { readJson, validate } from './projects.ts';
 import { costSettings, updateCostSettings } from '../services/cost.ts';
-import { kickSentiment, sentimentSettings } from '../services/sentiment.ts';
+import { kickSentiment, sentimentSettings, testClaudeSentiment } from '../services/sentiment.ts';
 import { getUsage } from '../services/usage.ts';
 
 const KEY_SETTINGS = ENGINES.map((e) => e.keySetting) as [string, ...string[]];
@@ -70,6 +70,9 @@ app.put('/settings', async (c) => {
   }
   return c.json(settingsView());
 });
+
+// One real Claude rating call on a built-in sample, to prove the key and model before switching Claude scoring on.
+app.post('/settings/sentiment-test', async (c) => c.json(await testClaudeSentiment()));
 
 app.get('/engines', (c) => c.json(listEngines()));
 
