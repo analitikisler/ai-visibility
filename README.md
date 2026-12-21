@@ -49,7 +49,7 @@ Without API keys every engine runs in **simulated** mode: deterministic, realist
 |---|---|---|
 | ChatGPT | `OPENAI_API_KEY` | `gpt-5-mini` (Responses API + web search) |
 | Claude | `ANTHROPIC_API_KEY` | `claude-sonnet-5-5` (Messages API + web search) |
-| Gemini | `GEMINI_API_KEY` | `gemini-2.5-flash` (Google Search grounding) |
+| Gemini | `GEMINI_API_KEY` | `gemini-3.8-flash` (Google Search grounding) |
 | Perplexity | `PERPLEXITY_API_KEY` | `perplexity/sonar` (Agent API + web search) |
 | Grok | `XAI_API_KEY` | `grok-4.3` (Responses API + web search) |
 | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-flash` (no web search) |
