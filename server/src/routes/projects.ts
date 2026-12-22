@@ -4,10 +4,11 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { normalizeDomain } from '../analysis/citations.ts';
+import { get } from '../db/index.ts';
 import { claudeSentiment, ENGINE_IDS } from '../engines/catalog.ts';
 import {
-  addCompetitors, createProject, createPrompts, deleteCompetitor, deleteProject, deletePrompt, getProject, listCompetitors,
-  listProjects, listPrompts, suggestProject, updateCompetitor, updateProject, updatePrompt,
+  addCompetitors, countSimulatedAnswers, createProject, createPrompts, deleteCompetitor, deleteProject, deletePrompt, getProject,
+  listCompetitors, listProjects, listPrompts, removeSimulatedAnswers, suggestProject, updateCompetitor, updateProject, updatePrompt,
 } from '../services/projects.ts';
 import { seedDemo } from '../services/seed.ts';
 import { projectSentimentStatus, queueProjectSentiment } from '../services/sentiment.ts';
@@ -167,6 +168,18 @@ app.post('/projects/:id/sentiment/rescore', (c) => {
   if (!claudeSentiment()) throw new HTTPException(409, { message: 'Turn on Claude sentiment scoring in Workspace settings first (it needs an Anthropic API key)' });
   queueProjectSentiment(p.id);
   return c.json(projectSentimentStatus(p.id));
+});
+
+// Sample answers from engines that had no API key: how many a project holds, and removing them.
+app.get('/projects/:id/simulated-answers', (c) => c.json({ count: countSimulatedAnswers(projectOr404(c.req.param('id')).id) }));
+
+app.delete('/projects/:id/simulated-answers', (c) => {
+  const p = projectOr404(c.req.param('id'));
+  if (p.isDemo) throw new HTTPException(409, { message: 'The demo project is simulated by design' });
+  if (get("SELECT 1 FROM runs WHERE project_id = ? AND status IN ('queued', 'running') LIMIT 1", [p.id])) {
+    throw new HTTPException(409, { message: 'A check is running. Try again when it finishes' });
+  }
+  return c.json({ removed: removeSimulatedAnswers(p.id) });
 });
 
 app.post('/demo/seed', (c) => c.json(seedDemo(), 201));
