@@ -41,6 +41,7 @@ import type {
   ProjectSentimentStatus,
   SettingsUpdate,
   SettingsView,
+  SimulatedAnswers,
   SourcesView,
   UsageView,
 } from '@shared/types';
@@ -219,6 +220,8 @@ export const api = {
   suggestProject: (body: { name: string; domain: string; description?: string; market?: string; language?: string }) => http.post<ProjectSuggestion>('/projects/suggest', body, undefined, SLOW_TIMEOUT_MS),
   seedDemo: () => http.post<Project>('/demo/seed'),
   getProjectSentiment: (id: string) => http.get<ProjectSentimentStatus>(`/projects/${id}/sentiment`),
+  getSimulatedAnswers: (id: string) => http.get<SimulatedAnswers>(`/projects/${id}/simulated-answers`),
+  removeSimulatedAnswers: (id: string) => http.del<{ removed: number }>(`/projects/${id}/simulated-answers`),
   rescoreProjectSentiment: (id: string) => http.post<ProjectSentimentStatus>(`/projects/${id}/sentiment/rescore`),
 
   // competitors
@@ -310,6 +313,7 @@ export const qk = {
   projectAll: (id: string) => ['p', id] as const,
   competitors: (id: string) => ['p', id, 'competitors'] as const,
   sentiment: (id: string) => ['p', id, 'sentiment'] as const,
+  simulated: (id: string) => ['p', id, 'simulated'] as const,
   prompts: (id: string) => ['p', id, 'prompts'] as const,
   runs: (id: string) => ['p', id, 'runs'] as const,
   run: (rid: string) => ['run', rid] as const,
@@ -549,6 +553,21 @@ export function useRescoreSentiment(id: string) {
   return useMutation({
     mutationFn: () => api.rescoreProjectSentiment(id),
     onSuccess: (data) => qc.setQueryData(qk.sentiment(id), data),
+  });
+}
+
+/** How many simulated answers a project holds. */
+export const useSimulatedAnswers = (id: string) => useQuery({ queryKey: qk.simulated(id), queryFn: () => api.getSimulatedAnswers(id) });
+
+/** Removes them; every chart and table of the project is rebuilt from what is left. */
+export function useRemoveSimulatedAnswers(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.removeSimulatedAnswers(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.projectAll(id) });
+      void qc.invalidateQueries({ queryKey: qk.projects });
+    },
   });
 }
 

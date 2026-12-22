@@ -35,10 +35,16 @@ export const settings = {
     title: 'Proje ayarları',
     subtitle: 'Bu proje neyi, ne sıklıkta izliyor.',
     empty: { title: 'Proje bulunamadı', body: 'Silinmiş olabilir. Başka bir proje seçin ya da yenisini açın.', cta: 'Projelere git' },
-    sections: { brand: 'Marka', competitors: 'Rakipler', engines: 'Motorlar', schedule: 'Takvim', tracking: 'İzleme', sentiment: 'Duygu puanlaması', danger: 'Projeyi sil' },
+    sections: { brand: 'Marka', competitors: 'Rakipler', engines: 'Motorlar', schedule: 'Takvim', tracking: 'İzleme', sentiment: 'Duygu puanlaması', simulated: 'Simülasyon yanıtları', danger: 'Projeyi sil' },
     enginesHelp: 'API anahtarı olmayan motorlar simülasyonda çalışır. Anahtarlar Çalışma alanı ayarları’nda.',
     dangerBody: 'Bu projenin soruları, yanıtları, bot verileri ve taslakları silinir. Geri alınamaz.', deleteButton: 'Projeyi sil', saved: 'Proje ayarları kaydedildi.', siteKeyLink: 'İzlemeyi kur',
     typeToConfirm: 'Onaylamak için {name} yazın', unsaved: 'Kaydedilmemiş değişiklikleriniz var.', discard: 'Değişiklikleri at', competitorsBody: 'Değişikliklerde eski yanıtlar yeniden okunur, geçmiş de güncellenir.',
+    simulated: {
+      body: { one: 'API anahtarı olmayan bir motordan gelen 1 örnek yanıt bu projenin rakamlarına dahil.', other: 'API anahtarı olmayan motorlardan gelen {count} örnek yanıt bu projenin rakamlarına dahil.' },
+      remove: { one: '1 simülasyon yanıtını kaldır', other: '{count} simülasyon yanıtını kaldır' },
+      confirmTitle: 'Simülasyon yanıtları kaldırılsın mı?', confirmBody: 'Canlı yanıtlar kalır. Anahtarı olmayan motorlar sonraki kontrolde yeni örnekler ekler, önce onları kapatın.',
+      confirm: 'Kaldır', cancel: 'Vazgeç', removed: { one: '1 simülasyon yanıtı kaldırıldı.', other: '{count} simülasyon yanıtı kaldırıldı.' }, failed: 'Simülasyon yanıtları kaldırılamadı',
+    },
     sentiment: {
       offBody: 'Anılmalar, İngilizce ve Türkçeyi kapsayan yerleşik kelime listeleriyle puanlanıyor. Claude her dildeki yanıtı puanlayabilir.', offLink: 'Claude puanlamasını aç',
       noKeyBody: 'Claude puanlaması açık ama henüz Anthropic API anahtarı yok, puanlamayı hâlâ kelime listeleri yapıyor.', noKeyLink: 'Anahtarı ekle',

@@ -153,6 +153,31 @@ export function deleteProject(pid: string): boolean {
   return Number(run('DELETE FROM projects WHERE id = ?', [pid]).changes) > 0;
 }
 
+// ---------------------------------------------------------------- simulated answers
+// Engines without an API key answer with generated samples. Those rows count in every number like real ones, so a
+// project that starts tracking live needs a way to drop them.
+
+export const countSimulatedAnswers = (pid: string): number =>
+  get<{ n: number }>("SELECT COUNT(*) n FROM responses WHERE project_id = ? AND mode = 'simulated'", [pid])?.n ?? 0;
+
+/** Deletes a project's simulated answers (mentions and citations go with them) and returns how many there were. */
+export function removeSimulatedAnswers(pid: string): number {
+  return tx(() => {
+    const perRun = all<{ run_id: string; n: number }>(
+      "SELECT run_id, COUNT(*) n FROM responses WHERE project_id = ? AND mode = 'simulated' GROUP BY run_id", [pid]);
+    const removed = perRun.reduce((sum, r) => sum + r.n, 0);
+    if (!removed) return 0;
+    run("DELETE FROM responses WHERE project_id = ? AND mode = 'simulated'", [pid]);
+    for (const r of perRun) {
+      run('UPDATE runs SET total_jobs = MAX(0, total_jobs - ?), done_jobs = MAX(0, done_jobs - ?) WHERE id = ?', [r.n, r.n, r.run_id]);
+      // A finished check that only reached simulated engines has nothing left to show.
+      run("DELETE FROM runs WHERE id = ? AND status IN ('completed', 'failed') AND NOT EXISTS (SELECT 1 FROM responses WHERE run_id = runs.id)", [r.run_id]);
+    }
+    recordEvent(pid, 'tracking_changed', `Removed ${removed} simulated ${removed === 1 ? 'answer' : 'answers'}`);
+    return removed;
+  });
+}
+
 // ---------------------------------------------------------------- competitors
 
 type CompetitorInput = { name: string; domain?: string; aliases?: string[]; color?: string };

@@ -1,9 +1,10 @@
 // Project settings: brand details, engines + schedule (one form, one save), competitors (saved as you
-// go), Claude sentiment scoring of past answers, the read-only site key, and deleting the project (type the name to confirm).
+// go), Claude sentiment scoring of past answers, removing simulated answers, the read-only site key, and deleting the
+// project (type the name to confirm).
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
-import { ArrowRight, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowRight, Eraser, Sparkles, Trash2 } from 'lucide-react';
 import type { EngineId, Project, Schedule } from '@shared/types';
 import { CompetitorList, isDomain, normalizeDomain } from '@/components/competitors';
 import { useProject } from '@/components/layout';
@@ -26,7 +27,10 @@ import {
   useToast,
 } from '@/components/ui';
 import { copy, fmt, plural } from '@/content/copy';
-import { errorMessage, qk, useDeleteProject, useEngines, useProjectSentiment, useRescoreSentiment, useUpdateProject } from '@/lib/api';
+import {
+  errorMessage, qk, useDeleteProject, useEngines, useProjectSentiment, useRemoveSimulatedAnswers, useRescoreSentiment,
+  useSimulatedAnswers, useUpdateProject,
+} from '@/lib/api';
 import { usd, num } from '@/lib/format';
 import { ENGINE_IDS } from '@/lib/engines';
 
@@ -275,6 +279,46 @@ function SentimentCard() {
   );
 }
 
+/** Shown only while the project holds sample answers from engines without a key. */
+function SimulatedCard() {
+  const { projectId } = useProject();
+  const count = useSimulatedAnswers(projectId).data?.count ?? 0;
+  const remove = useRemoveSimulatedAnswers(projectId);
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const T = PS.simulated;
+  if (!count) return null;
+  return (
+    <Card>
+      <CardHeader title={PS.sections.simulated} />
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+        <p className="min-w-0 text-[13px] text-muted-foreground">{plural(count, T.body)}</p>
+        <Button icon={Eraser} onClick={() => setOpen(true)}>
+          {plural(count, T.remove)}
+        </Button>
+      </div>
+      <ConfirmDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={T.confirmTitle}
+        body={T.confirmBody}
+        confirmLabel={T.confirm}
+        cancelLabel={T.cancel}
+        loading={remove.isPending}
+        onConfirm={() =>
+          remove.mutate(undefined, {
+            onSuccess: (d) => {
+              setOpen(false);
+              toast.success(plural(d.removed, T.removed));
+            },
+            onError: (e) => toast.error(T.failed, errorMessage(e)),
+          })
+        }
+      />
+    </Card>
+  );
+}
+
 function DangerZone() {
   const { project } = useProject();
   const navigate = useNavigate();
@@ -351,6 +395,7 @@ export default function ProjectSettingsPage() {
       </Card>
 
       {!project.isDemo && <SentimentCard />}
+      {!project.isDemo && <SimulatedCard />}
 
       <DangerZone />
     </Page>

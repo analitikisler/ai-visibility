@@ -61,6 +61,8 @@ test('events and errors are translated where shown; unknown ones are left alone'
   assert.ok(listEvents(project.id, 1).some((e) => e.title === 'Competitor added: Test Marka'));
   assert.ok(withLang('tr', () => listEvents(project.id, 1)).some((e) => e.title === 'Rakip eklendi: Test Marka'));
   assert.equal(phraseTr('Something new'), 'Something new');
+  assert.equal(phraseTr('Removed 12 simulated answers'), '12 simülasyon yanıtı kaldırıldı');
+  assert.equal(phraseTr('A check is running. Try again when it finishes'), 'Bir kontrol sürüyor. Bitince yeniden deneyin');
   assert.equal(phraseTr("Can't audit this URL: 10.0.0.1 is a private or reserved address — only public websites can be fetched"), 'Bu adres denetlenemez: 10.0.0.1 özel ya da ayrılmış bir adres, yalnızca herkese açık siteler açılabilir');
   const res = await translateError(Response.json({ error: 'Project not found' }, { status: 404 }));
   assert.equal(res.status, 404);

@@ -85,6 +85,11 @@ export interface SentimentSettings {
   pending: number;
 }
 
+/** GET /api/projects/:id/simulated-answers: sample answers from engines that had no API key. */
+export interface SimulatedAnswers {
+  count: number;
+}
+
 /** GET /api/projects/:id/sentiment and POST /api/projects/:id/sentiment/rescore */
 export interface ProjectSentimentStatus {
   scorer: SentimentScorer;
