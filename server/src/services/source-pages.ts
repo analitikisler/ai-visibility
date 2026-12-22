@@ -54,7 +54,7 @@ function topCitedUrls(project: Project): string[] {
   if (project.isDemo) return [];
   return all<{ url: string }>(
     `SELECT c.url FROM citations c JOIN responses r ON r.id = c.response_id AND r.mode = 'live'
-     WHERE c.project_id = ? AND c.day >= ? GROUP BY c.url ORDER BY COUNT(*) DESC, c.url LIMIT ?`,
+     WHERE c.project_id = ? AND c.day >= ? AND c.retrieved = 0 GROUP BY c.url ORDER BY COUNT(*) DESC, c.url LIMIT ?`,
     [project.id, daysAgo(WINDOW_DAYS - 1), MAX_PAGES]).map((r) => r.url);
 }
 

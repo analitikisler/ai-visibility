@@ -211,7 +211,7 @@ function pickCitations(engine: EngineId, ctx: AskContext, included: SimEntity[],
   if (hi === 0) return [];
   const topic = `${c.vocab.category} ${prompt.topic}`.trim();
   const seed = hashStr(`${prompt.text}|${engine}|${ctx.day}${sampleKey(ctx)}`);
-  const pool = sourceDomainsFor(project.industry);
+  const pool = sourceDomainsFor(project.industry, project);
   const footprints = included.map((e, i) => ({ f: sourceFootprint(project, e, pool), p: PROMINENCE[i] ?? 0.35 }));
   const bias = (domain: string) => footprints.reduce((m, { f, p }) => m * (f.get(domain) ?? 1) ** p, 1);
   // Engine-specific preference so engines cite visibly different sources.

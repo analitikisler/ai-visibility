@@ -36,6 +36,8 @@ ensureColumns('responses', {
   // 'rules' (name matching + sentiment word list) or 'model' (checked by the analysis engine, analysis/refine.ts).
   analysis: "TEXT NOT NULL DEFAULT 'rules'",
 });
+// Citations stored before this column existed can't be told apart and stay counted as cited.
+ensureColumns('citations', { retrieved: 'INTEGER NOT NULL DEFAULT 0' });
 // Secret token for server-side ingestion (snippets, log shipping); the site key alone only admits referral beacons.
 ensureColumns('projects', { ingest_token: 'TEXT' });
 // The recommendation as it read when it was marked done, so it stays listed (with its outcome) after its rule stops firing.

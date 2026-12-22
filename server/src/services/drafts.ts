@@ -538,7 +538,7 @@ function outreachEmail(ctx: Ctx, params: Params): Built {
   const fallback = topSources(ctx, undefined, 1)[0]?.domain;
   const domain = (params.domain || fallback || '').toLowerCase().replace(/^www\./, '');
   if (!domain) throw new DraftError('No source domain given and no citations collected yet.');
-  const siteName = sourceDomainsFor(ctx.project.industry).find((s) => s.domain === domain)?.title ?? titleCase(domain.split('.')[0] ?? domain);
+  const siteName = sourceDomainsFor(ctx.project.industry, ctx.project).find((s) => s.domain === domain)?.title ?? titleCase(domain.split('.')[0] ?? domain);
   const respIds = new Set<string>();
   const urls = new Map<string, { title: string; n: number }>();
   for (const r of data.responses) {

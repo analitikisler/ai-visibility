@@ -102,7 +102,7 @@ export function loadInsightData(project: Project, days = 30): InsightData {
   const citations = new Map<string, CitationRow[]>();
   for (const c of all<CitationRow>(
     `SELECT response_id responseId, domain, url, title, source_type sourceType, competitor_id competitorId
-     FROM citations WHERE project_id = ? AND day >= ?`,
+     FROM citations WHERE project_id = ? AND day >= ? AND retrieved = 0`,
     [project.id, from],
   )) {
     const list = citations.get(c.responseId);
@@ -111,14 +111,19 @@ export function loadInsightData(project: Project, days = 30): InsightData {
   }
 
   // Authority: Research's industry weights when known, else citation-frequency percentile among third-party domains.
-  const catalog = sourceDomainsFor(project.industry);
+  const catalog = sourceDomainsFor(project.industry, project);
   const maxW = Math.max(1e-9, ...catalog.map((s) => s.weight));
   const catalogW = new Map(catalog.map((s) => [normDomain(s.domain), s.weight / maxW]));
   const freq = new Map<string, number>();
   for (const list of citations.values()) for (const c of list) if (c.sourceType === 'third_party') freq.set(c.domain, (freq.get(c.domain) ?? 0) + 1);
   const ranked = [...freq.entries()].sort((a, b) => b[1] - a[1]).map(([d]) => d);
   const rankW = new Map(ranked.map((d, i) => [d, ranked.length > 1 ? 1 - i / (ranked.length - 1) : 1]));
-  const domainWeight = (d: string) => catalogW.get(normDomain(d)) ?? rankW.get(d) ?? 0;
+  // Subdomains count as their site ("tr.wikipedia.org", "forum.donanimhaber.com").
+  const catalogWeight = (d: string): number | undefined => {
+    for (let h = normDomain(d); h.includes('.'); h = h.slice(h.indexOf('.') + 1)) if (catalogW.has(h)) return catalogW.get(h);
+    return undefined;
+  };
+  const domainWeight = (d: string) => catalogWeight(d) ?? rankW.get(d) ?? 0;
 
   const entities: Entity[] = [
     { key: 'brand', name: project.name, isBrand: true, domain: normDomain(project.domain), aliases: project.aliases },

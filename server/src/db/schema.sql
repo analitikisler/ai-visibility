@@ -122,7 +122,8 @@ CREATE TABLE IF NOT EXISTS citations (
   position      INTEGER NOT NULL DEFAULT 1,
   source_type   TEXT NOT NULL DEFAULT 'third_party', -- 'own' | 'competitor' | 'third_party'
   competitor_id TEXT,
-  day           TEXT NOT NULL
+  day           TEXT NOT NULL,
+  retrieved     INTEGER NOT NULL DEFAULT 0 -- 1 = found by the engine's search but not credited in the answer; never counted as a citation
 );
 CREATE INDEX IF NOT EXISTS idx_citations_project_day ON citations(project_id, day);
 CREATE INDEX IF NOT EXISTS idx_citations_response ON citations(response_id);

@@ -56,7 +56,7 @@ Every feature works end-to-end in **simulated mode** and switches to **live mode
 - `server/src/services/events.ts` → `recordEvent(projectId, kind, title)`, `listEvents(projectId, days)`. Call `recordEvent` wherever something changes that a score should be read against: a draft published, a recommendation done, an own-site audit score change, competitors or prompts added or removed, engines or market changed.
 - `server/src/crawlers/seed.ts` → `seedCrawlerData(projectId, opts?: { days?: number; siteDomain?: string })` — called by the demo seed.
 - `server/src/data/ai-agents.ts` → `AI_AGENTS: AiAgent[]`, `matchAgent(userAgent) → AiAgent | null`. `server/src/data/ai-referrers.ts` → `AI_REFERRERS: AiReferrer[]`, `matchReferrer(referrer, url?) → AiReferrer | null`.
-- `server/src/data/sources.ts` → `sourceDomainsFor(industry) → { domain, title, weight }[]` (plausible 3rd-party domains cited by AI for an industry: review sites, publications, forums), used by the simulator.
+- `server/src/data/sources.ts` → `sourceDomainsFor(industry, { market, language }?) → { domain, title, weight }[]` (plausible 3rd-party domains cited by AI for an industry: review sites, publications, forums), used by the simulator and as authority weights in diagnose. Projects in Turkey (or in Turkish without a country) get `sources-tr.ts` on top, and industries may be typed in Turkish.
 - `server/src/services/projects.ts` → `getProject(id)`, `listProjects()`, `listCompetitors(projectId)`.
 - `server/src/services/monitor.ts` → `getOverview(projectId, {days, engine?, tier?})`, `getPromptStats(...)`, `getSources(...)` — also used by diagnose and the report.
 - `server/src/data/prompt-templates.ts` → `promptTemplatesFor({ brand, industry, description?, competitors, market? }) → PromptInput[]` (20–30 realistic buyer prompts with topic/tier/intent), used for heuristic suggestions and the demo seed.
@@ -101,6 +101,7 @@ Common aggregate query params: `days` (default 30), `engine` (optional EngineId)
 ## Metric definitions
 - **Visibility** (entity) = responses mentioning entity ÷ responses (in filter). **Visibility score** = brand visibility × 100.
 - **Share of voice** = entity mention rows ÷ all tracked-entity mention rows.
+- **Citation** = a page the answer credits: an annotation, an inline marker or a link. Pages an engine only found while searching are stored with `citations.retrieved = 1`, shown on the answer as "Found, not cited", and left out of every count, score and action.
 - **Position** = 1-based order of first appearance among tracked entities in a response; avg over responses where mentioned.
 - **Sentiment** −1..1 per mention; KPI maps to 0..100 via `(s+1)*50`.
 - **Delta** = value(current period) − value(previous equal-length period); null when previous has no data.

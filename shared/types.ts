@@ -288,6 +288,8 @@ export interface Citation {
   position: number;
   sourceType: SourceType;
   competitorId: string | null;
+  /** Found by the engine's search but not credited in the answer; not counted as a citation. */
+  retrieved: boolean;
 }
 export interface AiResponse {
   id: string;
@@ -438,6 +440,8 @@ export interface SourcesView {
   sources: SourceStat[];
   byType: { own: number; competitor: number; third_party: number };
   totalCitations: number;
+  /** Pages engines found while searching but didn't credit; in none of the counts above. */
+  retrievedOnly: number;
   /** Reading of the most-cited pages of live answers; `total` is 0 when there are none (simulated answers). */
   pageReading: { running: boolean; total: number; read: number; unreadable: number };
 }

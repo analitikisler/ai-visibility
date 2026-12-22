@@ -199,8 +199,8 @@ export function exportCsv(project: Project, kind: ExportKind, days: number): str
       );
     case 'citations':
       return toCsv(
-        ['id', 'day', 'engine', 'prompt_id', 'prompt', 'url', 'domain', 'title', 'position', 'source_type', 'competitor_id', 'response_id'],
-        all(`SELECT c.id, c.day, c.engine, c.prompt_id, p.text prompt, c.url, c.domain, c.title, c.position, c.source_type, c.competitor_id, c.response_id
+        ['id', 'day', 'engine', 'prompt_id', 'prompt', 'url', 'domain', 'title', 'position', 'source_type', 'competitor_id', 'response_id', 'retrieved_only'],
+        all(`SELECT c.id, c.day, c.engine, c.prompt_id, p.text prompt, c.url, c.domain, c.title, c.position, c.source_type, c.competitor_id, c.response_id, c.retrieved retrieved_only
              FROM citations c LEFT JOIN prompts p ON p.id = c.prompt_id WHERE c.project_id = ? AND c.day >= ? ORDER BY c.day DESC, c.response_id, c.position`, P),
       );
     case 'bot_events':

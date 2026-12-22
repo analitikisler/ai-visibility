@@ -10,6 +10,8 @@ export interface ResolvedCitation {
   position: number;
   sourceType: SourceType;
   competitorId: string | null;
+  /** Found by the engine's search but not credited in the answer. */
+  retrieved: boolean;
 }
 
 /** "https://www.Acme.com/x" | "www.acme.com" | "acme.com" → "acme.com". */
@@ -89,10 +91,12 @@ export function extractCitations(text: string, engineCitations: EngineCitation[]
     const existing = seen.get(key);
     if (existing) {
       if (!existing.title || existing.title === existing.domain) existing.title = title || existing.title;
+      // Credited anywhere (a link in the text, another annotation) means cited.
+      existing.retrieved &&= !!c.retrieved;
       continue;
     }
     const domain = normalizeDomain(u.hostname);
-    const cit: ResolvedCitation = { url: u.toString(), domain, title: title || domain, position: out.length + 1, ...classifySource(domain, project, u.toString()) };
+    const cit: ResolvedCitation = { url: u.toString(), domain, title: title || domain, position: out.length + 1, retrieved: !!c.retrieved, ...classifySource(domain, project, u.toString()) };
     seen.set(key, cit);
     out.push(cit);
   }

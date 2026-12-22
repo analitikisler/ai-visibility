@@ -4,6 +4,10 @@
 // YouTube and review platforms dominate, then vertical publishers.
 // Also provides `sampleUrlPath` so the simulated engine can fabricate believable URLs.
 
+import type { Project } from '../../../shared/types.ts';
+import { countryOf } from '../engines/shared.ts';
+import { TR_BASE, TR_INDUSTRIES } from './sources-tr.ts';
+
 export interface SourceDomain {
   domain: string;
   title: string;
@@ -404,12 +408,17 @@ const KEYWORD_RES = new Map(
   INDUSTRIES.map((ind) => [ind.id, ind.keywords.map((k) => ({ re: new RegExp(`(?:^|[^a-z0-9])${escapeRe(k)}s?(?![a-z0-9])`), multi: /[\s/-]/.test(k) }))]),
 );
 
+/** Lowercase ASCII, words separated by single spaces ("Sağlık & Güzellik" → "saglik guzellik"); keeps "-" and "/" inside words. */
+const foldTurkish = (s: string) =>
+  s.toLowerCase().replace(/ı/g, 'i').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9/-]+/g, ' ').trim();
+
 /** Scores each industry by keyword hits (multi-word keywords count double), best first. */
 function rankIndustries(text: string): { ind: IndustrySources; score: number }[] {
-  const t = text.toLowerCase();
+  const t = foldTurkish(text);
   return INDUSTRIES.map((ind) => {
     let score = 0;
     for (const k of KEYWORD_RES.get(ind.id) ?? []) if (k.re.test(t)) score += k.multi ? 2 : 1;
+    for (const k of TR_INDUSTRIES[ind.id]?.keywords ?? []) if (` ${t} `.includes(` ${k}`)) score += k.trim().includes(' ') ? 2 : 1;
     // "saas" keywords are generic; let a specific software vertical win ties.
     return { ind, score: ind.id === 'saas' ? score * 0.9 : score };
   })
@@ -418,9 +427,19 @@ function rankIndustries(text: string): { ind: IndustrySources; score: number }[]
 }
 
 const MAX_SOURCES = 22;
+/** In Turkey local sites come on top of the global ones, which matter less there. */
+const MAX_SOURCES_TR = 32;
+const GLOBAL_FACTOR_TR = 0.6;
 
-/** Plausible third-party domains AI assistants cite for an industry (review sites, publications, forums). */
-export function sourceDomainsFor(industry: string): SourceDomain[] {
+type Locale = Partial<Pick<Project, 'market' | 'language'>>;
+/** Market Turkey, or a Turkish-language project without a specific country. */
+const isTurkish = ({ market, language }: Locale) => {
+  const country = countryOf(market);
+  return country ? country === 'TR' : language?.trim().toLowerCase().split('-')[0] === 'tr';
+};
+
+/** Plausible third-party domains AI assistants cite for an industry (review sites, publications, forums), in the project's market. */
+export function sourceDomainsFor(industry: string, locale: Locale = {}): SourceDomain[] {
   const ranked = rankIndustries(industry ?? '');
   const top = ranked[0];
   const blend: { ind: IndustrySources; factor: number }[] = [];
@@ -445,18 +464,24 @@ export function sourceDomainsFor(industry: string): SourceDomain[] {
     else out.set(domain, { domain, title, weight: w });
   };
 
-  for (const { ind, factor } of blend) for (const e of ind.domains) add(e, factor);
+  const local = isTurkish(locale);
+  const global = local ? GLOBAL_FACTOR_TR : 1;
+  if (local) {
+    for (const { ind, factor } of blend) for (const e of TR_INDUSTRIES[ind.id]?.domains ?? []) add(e, factor);
+    for (const e of TR_BASE) add(e, 1);
+  }
+  for (const { ind, factor } of blend) for (const e of ind.domains) add(e, factor * global);
   for (const { e, fit } of BASE) {
     let factor = 0.75;
     if (fit === 'software' && kind !== null && kind !== 'software') factor = 0.2;
     if (fit === 'tech' && kind === 'consumer') factor = 0.25;
-    add(e, factor);
+    add(e, factor * global);
   }
 
   return [...out.values()]
     .map((s) => ({ ...s, weight: Math.round(Math.min(1, s.weight) * 1000) / 1000 }))
     .sort((a, b) => b.weight - a.weight || a.domain.localeCompare(b.domain))
-    .slice(0, MAX_SOURCES);
+    .slice(0, local ? MAX_SOURCES_TR : MAX_SOURCES);
 }
 
 // ---------------------------------------------------------------------------

@@ -109,6 +109,7 @@ function TypeCard({ view }: { view: SourcesView }) {
       </div>
       <p className="mt-auto border-t border-border px-4 py-3 text-[13px] text-muted-foreground">
         {fmt(S.insights.thirdParty, { share: pct(share('third_party')) })} {fmt(S.insights.own, { share: pct(share('own')) })}
+        {view.retrievedOnly > 0 && ` ${plural(view.retrievedOnly, S.foundOnly)}`}
       </p>
     </Card>
   );

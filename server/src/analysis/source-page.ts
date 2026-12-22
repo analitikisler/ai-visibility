@@ -5,8 +5,12 @@ import { analyzeHtml } from '../audit/page.ts';
 import { normalizeDomain } from './citations.ts';
 import { detectMentions, trackedEntities } from './entities.ts';
 
-export const REVIEW_SITES = ['g2.com', 'capterra.com', 'trustpilot.com', 'getapp.com', 'softwareadvice.com', 'trustradius.com', 'gartner.com', 'producthunt.com'];
-export const COMMUNITY_SITES = ['reddit.com', 'quora.com', 'stackoverflow.com', 'news.ycombinator.com', 'stackexchange.com'];
+export const REVIEW_SITES = ['g2.com', 'capterra.com', 'trustpilot.com', 'getapp.com', 'softwareadvice.com', 'trustradius.com', 'gartner.com', 'producthunt.com', 'doktortakvimi.com', 'doktorsitesi.com'];
+/** Pages there are complaints about one company. */
+export const COMPLAINT_SITES = ['sikayetvar.com'];
+/** Shops and price comparison: pages there are product listings. */
+export const MARKETPLACES = ['amazon.com', 'amazon.com.tr', 'trendyol.com', 'hepsiburada.com', 'n11.com', 'akakce.com', 'cimri.com', 'epey.com'];
+export const COMMUNITY_SITES = ['reddit.com', 'quora.com', 'stackoverflow.com', 'news.ycombinator.com', 'stackexchange.com', 'eksisozluk.com', 'kizlarsoruyor.com', 'forum.donanimhaber.com', 'r10.net'];
 export const VIDEO_SITES = ['youtube.com', 'vimeo.com'];
 export const onSite = (domain: string, sites: string[]) => sites.some((s) => domain === s || domain.endsWith(`.${s}`));
 
@@ -38,11 +42,13 @@ export function pageTypeOf(url: string, title: string, schemaTypes: string[] = [
   const domain = normalizeDomain(u.hostname);
   if (onSite(domain, VIDEO_SITES)) return 'video';
   if (onSite(domain, COMMUNITY_SITES) || schemaTypes.some((t) => /^(DiscussionForumPosting|QAPage)$/.test(t))) return 'forum';
+  if (onSite(domain, COMPLAINT_SITES)) return 'review_profile';
   if (u.pathname.replace(/\/+$/, '') === '') return 'home';
   const words = `${title} ${decodeURIComponentSafe(u.pathname).replace(/[-_/]+/g, ' ')}`;
   if (COMPARISON_RE.test(words)) return 'comparison';
   if (LIST_RE.test(title) || LIST_RE.test(words)) return 'list';
   if (onSite(domain, REVIEW_SITES)) return 'review_profile';
+  if (onSite(domain, MARKETPLACES)) return 'product';
   if (schemaTypes.some((t) => /Article$|^BlogPosting$/.test(t)) || /\/(?:blog|news|articles?|guides?|haber)\//i.test(u.pathname)) return 'article';
   if (schemaTypes.some((t) => /^(Product|SoftwareApplication|WebApplication)$/.test(t)) || /\/(?:pricing|products?|features?|fiyat\w*|urun\w*)(?:\/|$)/i.test(u.pathname)) return 'product';
   return 'other';

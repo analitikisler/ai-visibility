@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { daysAgo, get, id, insert, nowIso, run } from '../src/db/index.ts';
 import { saveResponse } from '../src/analysis/persist.ts';
+import { extractCitations } from '../src/analysis/citations.ts';
 import { pageTypeOf, readSourcePage } from '../src/analysis/source-page.ts';
+import { sourceDomainsFor } from '../src/data/sources.ts';
 import type { FetchResult } from '../src/audit/http.ts';
 import { computeDiagnosis } from '../src/services/diagnose.ts';
 import { createDraft } from '../src/services/drafts.ts';
-import { getSources } from '../src/services/monitor.ts';
+import { getSources, listResponses } from '../src/services/monitor.ts';
 import { createProject, getProject, listPrompts, updateProject } from '../src/services/projects.ts';
 import { listRecommendations } from '../src/services/recommendations.ts';
 import { citedPages, pageNames, pageReadingDone, pageReadingState, startPageReading, type PageFetcher } from '../src/services/source-pages.ts';
@@ -40,7 +42,7 @@ const answer = (project: Project, text: string, urls: string[], opts: { mode?: '
   insert('runs', { id: runId, project_id: project.id, trigger: 'manual', status: 'completed', engines_json: '["chatgpt"]', total_jobs: 1, done_jobs: 1,
     failed_jobs: 0, error: null, day, started_at: nowIso(), finished_at: nowIso(), mode: 'realtime', reused_jobs: 0 });
   saveResponse({ runId, project, promptId: listPrompts(project.id)[0]!.id, engine: 'chatgpt', day, createdAt: nowIso(),
-    answer: { text, citations: urls.map((url) => ({ url, title: '' })), model: 'm', mode: opts.mode ?? 'live', latencyMs: 1, error: null } });
+    answer: { text, citations: urls.map((url) => ({ url: url.replace(' found', ''), title: '', retrieved: url.endsWith(' found') })), model: 'm', mode: opts.mode ?? 'live', latencyMs: 1, error: null } });
 };
 
 test('page type from address, title and schema', () => {
@@ -166,4 +168,45 @@ test('an own page that loses most of its citations is flagged; steady ones are n
   const rec = (await listRecommendations(p)).find((r) => r.key === 'refresh-own-pages')!;
   assert.equal(rec.evidence.length, 1);
   assert.match(rec.evidence[0]!, /guide.*cited in 10% of answers, down from 100%/);
+});
+
+test('pages only found by a search are shown on the answer and counted nowhere', async () => {
+  const p = newProject('Golfo');
+  answer(p, 'Rivalo.', ['https://cited.example/a', 'https://found.example/b found', 'https://golfo.example.com/x found']);
+  const view = getSources(p.id, { days: 30 });
+  assert.deepEqual([view.sources.map((s) => s.domain), view.totalCitations, view.byType.own, view.retrievedOnly], [['cited.example'], 1, 0, 2]);
+  assert.deepEqual(listResponses(p.id, { limit: 5, offset: 0 }).items[0]!.citations.map((c) => c.retrieved), [false, true, true]);
+  assert.equal(listResponses(p.id, { limit: 5, offset: 0, citedDomain: 'found.example' }).total, 0);
+  assert.deepEqual([...computeDiagnosis(p).data.citations.values()].flat().map((c) => c.domain), ['cited.example']);
+  assert.equal(pageReadingState(p).total, 1);
+  // A link in the text credits a page the search found.
+  assert.equal(extractCitations('See https://found.example/b.', [{ url: 'https://found.example/b', title: '', retrieved: true }], p)[0]!.retrieved, false);
+});
+
+test('Turkish projects get local sources, whatever language the industry is typed in; others are unchanged', () => {
+  const domains = (industry: string, locale?: { market?: string; language?: string }) => sourceDomainsFor(industry, locale).map((s) => s.domain);
+  for (const industry of ['Insurance', 'Sigortacılık', 'SİGORTA']) {
+    const d = domains(industry, { market: 'Türkiye' });
+    assert.ok(d.includes('sigortam.net') && d.includes('sikayetvar.com'), industry);
+  }
+  assert.ok(domains('Güzellik ve kozmetik', { market: '', language: 'tr' }).includes('gratis.com'));
+  assert.ok(!domains('Insurance', { market: 'DE', language: 'tr' }).includes('sikayetvar.com'));
+  assert.deepEqual(domains('Insurance', { market: 'US', language: 'en' }), domains('Insurance'));
+  assert.equal(pageTypeOf('https://www.sikayetvar.com/rivalo', 'Rivalo şikayetleri'), 'review_profile');
+  assert.equal(pageTypeOf('https://eksisozluk.com/en-iyi-crm--123', 'en iyi crm'), 'forum');
+  assert.equal(pageTypeOf('https://www.trendyol.com/x/y-p-1', 'Rivalo X'), 'product');
+  assert.ok(computeDiagnosis(createProject({ name: 'Hotelo', domain: 'hotelo.example.com', market: 'TR', industry: 'Sigorta' })).data.domainWeight('tr.wikipedia.org') > 0);
+});
+
+test("a rival's own complaint or product page is not a gap, and complaint sites get their own advice", async () => {
+  const p = newProject('Indigoly');
+  const page = 'https://www.sikayetvar.com/rivalo';
+  for (let i = 0; i < 6; i++) answer(p, 'Rivalo.', [page]);
+  answer(p, 'Indigoly.', []);
+  startPageReading(p, { fetcher: site({ [page]: response(page, 200, html('Rivalo şikayetleri', '<p>Rivalo</p>')) }).fetcher });
+  await pageReadingDone(p.id);
+  const rec = (await listRecommendations(p)).find((r) => r.key === 'outreach:sikayetvar.com')!;
+  assert.equal(rec.title, "Manage Indigoly's complaints page on sikayetvar.com");
+  assert.ok(!rec.evidence.some((e) => e.includes('not Indigoly')));
+  assert.equal(rec.draft, undefined);
 });

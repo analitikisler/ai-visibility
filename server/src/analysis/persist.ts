@@ -23,7 +23,7 @@ const INSERT_RESPONSE = `INSERT INTO responses (id, run_id, project_id, prompt_i
 const INSERT_MENTION = `INSERT INTO mentions (id, response_id, project_id, prompt_id, engine, entity_type, competitor_id, entity_name, position,
   count, sentiment, sentiment_label, context, day, sentiment_source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 const INSERT_CITATION = `INSERT INTO citations (id, response_id, project_id, prompt_id, engine, url, domain, title, position, source_type,
-  competitor_id, day) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`;
+  competitor_id, day, retrieved) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 
 export interface ResponseInput {
   runId: string;
@@ -66,7 +66,7 @@ export function persistResponse(input: ResponseInput, entities: TrackedEntity[] 
   insertMentions(rid, ctx, a);
   for (const c of a.citations) {
     stmt(INSERT_CITATION).run(id('cit'), rid, project.id, input.promptId, input.engine, c.url, c.domain, c.title, c.position,
-      c.sourceType, c.competitorId, input.day);
+      c.sourceType, c.competitorId, input.day, c.retrieved ? 1 : 0);
   }
   return rid;
 }

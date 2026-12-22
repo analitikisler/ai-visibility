@@ -1,7 +1,7 @@
 // Plan: rule-based, prioritized recommendations with stable keys. User status lives in recommendation_state.
 import { all, daysAgo, get, nowIso, parseJson, run } from '../db/index.ts';
 import { missedPages, rangeFor } from '../crawlers/overview.ts';
-import { COMMUNITY_SITES, onSite, REVIEW_SITES, VIDEO_SITES } from '../analysis/source-page.ts';
+import { COMMUNITY_SITES, COMPLAINT_SITES, MARKETPLACES, onSite, REVIEW_SITES, VIDEO_SITES } from '../analysis/source-page.ts';
 import type { CitedPage, EngineId, Project, Recommendation, RecommendationOutcome, RecStatus, SourceType } from '../../../shared/types.ts';
 import { recordEvent } from './events.ts';
 import { pageNames } from './source-pages.ts';
@@ -101,7 +101,7 @@ function ownPageRules({ data }: DiagnosisContext, out: Rec[]): void {
      WHERE r.project_id = ? AND r.day >= ? AND r.day < ? AND r.error IS NULL`, [data.project.id, prevFrom, data.from])?.n ?? 0;
   const prev = prevAnswers < 20 || data.responses.length < 20 ? [] : all<{ url: string; title: string; n: number }>(
     `SELECT c.url, MAX(c.title) title, COUNT(DISTINCT c.response_id) n FROM citations c JOIN prompts p ON p.id = c.prompt_id AND p.active = 1
-     WHERE c.project_id = ? AND c.source_type = 'own' AND c.day >= ? AND c.day < ? GROUP BY c.url HAVING n >= 5`, [data.project.id, prevFrom, data.from]);
+     WHERE c.project_id = ? AND c.source_type = 'own' AND c.retrieved = 0 AND c.day >= ? AND c.day < ? GROUP BY c.url HAVING n >= 5`, [data.project.id, prevFrom, data.from]);
 
   const issues: { weight: number; line: string; prompts: string[] }[] = [];
   const flagged = new Set<string>();
@@ -184,10 +184,12 @@ function contentRules(ctx: DiagnosisContext, out: Rec[]): void {
       for (const k of mentionedKeys) if (k !== 'brand') d.comp.set(k, (d.comp.get(k) ?? 0) + 1);
     }
   }
-  // Page test: a page that was read, names a competitor and not the brand.
+  // Page test: a page that was read, names a competitor and not the brand. A profile or product page is about one
+  // company, so leaving the brand out is no gap there.
   const pageGaps = new Map<string, CitedUrl[]>();
   for (const p of citedUrls(data, 'third_party')) {
     if (p.responses < PAGE_MIN_ANSWERS || pageNames(p.page, 'brand') !== false || !rivalsOn(p.page).length || onSite(p.domain, [...SKIP_OUTREACH, ...VIDEO_SITES])) continue;
+    if (p.page?.pageType === 'review_profile' || p.page?.pageType === 'product') continue;
     pageGaps.set(p.domain, [...(pageGaps.get(p.domain) ?? []), p]);
   }
   // Relative test: the domain under-indexes for the brand and a competitor clearly out-appears it there.
@@ -209,10 +211,14 @@ function contentRules(ctx: DiagnosisContext, out: Rec[]): void {
     const review = onSite(o.domain, REVIEW_SITES);
     const community = onSite(o.domain, COMMUNITY_SITES);
     const video = onSite(o.domain, VIDEO_SITES);
+    const complaints = onSite(o.domain, COMPLAINT_SITES);
+    const shop = onSite(o.domain, MARKETPLACES);
     const target = o.pages[0];
     const listed = target ? [] : citedUrls(data, 'third_party').filter((p) => p.domain === o.domain && pageNames(p.page, 'brand') === true);
     const how = review ? `Claim and complete your profile, refresh screenshots and pricing, and run a review campaign so AI answers that lean on ${o.domain} include ${B}.`
       : community ? `Have team members answer relevant threads transparently (disclosing affiliation) — AI assistants quote these discussions directly.`
+      : complaints ? `Claim ${B}'s verified brand page, answer every open complaint and mark the resolved ones. Response and resolution rates are public there, and AI assistants repeat them.`
+      : shop ? `If ${B} sells products there, complete the listings (attributes, photos, current price and stock) and invite buyers to review them.`
       : video ? `Publish or sponsor walkthroughs and comparison videos — transcripts are cited in AI answers.`
       : target ? `Ask the editor to add ${B} to ${o.pages.length === 1 ? 'this page' : 'these pages'}: AI assistants already rely on ${o.pages.length === 1 ? 'it' : 'them'}, so an update can reach answers sooner than a new article.`
       : listed.length ? `${B} is already named on ${plural(listed.length, 'page')} cited there, so ask for a stronger entry (current features, pricing, who it suits) rather than an inclusion.`
@@ -220,6 +226,7 @@ function contentRules(ctx: DiagnosisContext, out: Rec[]): void {
     out.push({
       key: `outreach:${o.domain}`,
       title: review ? `Strengthen ${B}'s presence on ${o.domain}` : community ? `Join the conversations on ${o.domain}` : video ? `Get ${B} covered in ${o.domain} reviews`
+        : complaints ? `Manage ${B}'s complaints page on ${o.domain}` : shop ? `Improve ${B}'s listings on ${o.domain}`
         : target ? `Get ${B} added to ${quote(target.title, 70)} on ${o.domain}`
         : listed.length ? `Improve how ${o.domain} covers ${B}` : `Get ${B} featured on ${o.domain}`,
       description: target
@@ -236,7 +243,7 @@ function contentRules(ctx: DiagnosisContext, out: Rec[]): void {
         `Cited for: ${topPrompts.map((pid) => quote(data.prompts.get(pid)?.text ?? '', 60)).join(', ')}`,
       ],
       relatedPromptIds: target ? target.prompts.slice(0, 10) : topPrompts,
-      draft: community || video ? undefined : { kind: 'outreach_email', params: { domain: o.domain, ...(target ? { url: target.url } : {}) } },
+      draft: community || video || complaints || shop ? undefined : { kind: 'outreach_email', params: { domain: o.domain, ...(target ? { url: target.url } : {}) } },
     });
   }
 

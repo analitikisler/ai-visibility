@@ -4,6 +4,8 @@ import type { EngineMode, Project, Prompt } from '../../../shared/types.ts';
 export interface EngineCitation {
   url: string;
   title: string;
+  /** The engine's search found it, but the answer doesn't credit it. */
+  retrieved?: boolean;
 }
 
 /** Billable usage of one live call, as reported by the provider. */
