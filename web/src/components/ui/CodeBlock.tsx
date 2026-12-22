@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { copy as texts } from '@/content/copy';
 
 /** Copy text to the clipboard; `copied` flips true for 1.5s. */
 export function useCopy() {
@@ -43,8 +44,8 @@ export function CopyButton({ text, label = 'Copy', className, showLabel }: CopyB
     <button
       type="button"
       onClick={() => void copy(text)}
-      aria-label={showLabel ? undefined : copied ? 'Copied' : label}
-      title={copied ? 'Copied' : label}
+      aria-label={showLabel ? undefined : copied ? texts.common.copied : label}
+      title={copied ? texts.common.copied : label}
       className={cn(
         'inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-2 hover:text-text',
         copied && 'text-ok hover:text-ok',
@@ -52,9 +53,9 @@ export function CopyButton({ text, label = 'Copy', className, showLabel }: CopyB
       )}
     >
       <Icon size={14} strokeWidth={1.75} aria-hidden />
-      {showLabel && <span>{copied ? 'Copied' : label}</span>}
+      {showLabel && <span>{copied ? texts.common.copied : label}</span>}
       <span className="sr-only" aria-live="polite">
-        {copied ? 'Copied to clipboard' : ''}
+        {copied ? texts.misc.copied : ''}
       </span>
     </button>
   );
@@ -81,7 +82,7 @@ export function CodeBlock({ code, language, title, maxHeight = 420, wrap, classN
           <span className="truncate text-xs font-medium text-muted-foreground">{title ?? language}</span>
           <div className="flex items-center gap-2">
             {title && language && <span className="font-mono text-2xs text-subtle">{language}</span>}
-            <CopyButton text={code} label="Copy code" showLabel />
+            <CopyButton text={code} label={texts.misc.copyCode} showLabel />
           </div>
         </div>
       )}
@@ -91,7 +92,7 @@ export function CodeBlock({ code, language, title, maxHeight = 420, wrap, classN
       >
         <code>{code}</code>
       </pre>
-      {!title && !language && <CopyButton text={code} label="Copy code" className="absolute right-2 top-2 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100" />}
+      {!title && !language && <CopyButton text={code} label={texts.misc.copyCode} className="absolute right-2 top-2 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100" />}
     </div>
   );
 }

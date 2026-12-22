@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { num, pct, score } from '@/lib/format';
+import { copy } from '@/content/copy';
 
 export interface SeriesDef {
   /** Data key in each row (e.g. 'brand' or a competitor id). */
@@ -26,7 +27,7 @@ export function formatValue(v: number | null | undefined, f: ValueFormat = 'numb
 /** Axis tick formatter: percent ticks have no decimals; compact numbers. */
 export function formatTick(v: number, f: ValueFormat = 'number'): string {
   if (typeof f === 'function') return f(v);
-  if (f === 'percent') return `${Math.round(v * 100)}%`;
+  if (f === 'percent') return pct(Math.round(v * 100), { from100: true });
   if (f === 'score') return String(Math.round(v));
   return num(v, { compact: true });
 }
@@ -132,7 +133,7 @@ export function ChartLegend({ items, hidden, onToggle, className }: LegendProps)
 export function ChartEmpty({ height, children }: { height: number; children?: ReactNode }) {
   return (
     <div className="flex items-center justify-center rounded-md border border-dashed border-border text-[13px] text-subtle" style={{ height }}>
-      {children ?? 'No data in this period'}
+      {children ?? copy.misc.noData}
     </div>
   );
 }

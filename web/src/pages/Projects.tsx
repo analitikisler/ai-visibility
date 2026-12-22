@@ -75,7 +75,7 @@ function ProjectCard({ project }: { project: Project }) {
             {hasAnswers && <DeltaBadge delta={summary?.delta} kind="score" />}
           </div>
         </div>
-        {trend && trend.length > 0 && hasAnswers && <Sparkline values={trend} width={96} height={32} domain={[0, 1]} area label={`${copy.metrics.visibility} trend`} />}
+        {trend && trend.length > 0 && hasAnswers && <Sparkline values={trend} width={96} height={32} domain={[0, 1]} area label={fmt(copy.misc.trend, { metric: copy.metrics.visibility })} />}
       </div>
 
       <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border px-4 py-3 text-xs text-subtle">

@@ -31,7 +31,7 @@ import {
   errorMessage, qk, useDeleteProject, useEngines, useProjectSentiment, useRemoveSimulatedAnswers, useRescoreSentiment,
   useSimulatedAnswers, useUpdateProject,
 } from '@/lib/api';
-import { usd } from '@/lib/format';
+import { usd, num } from '@/lib/format';
 import { ENGINE_IDS } from '@/lib/engines';
 
 const PS = copy.pages.projectSettings;
@@ -239,7 +239,7 @@ function SentimentCard() {
             {stats.map(([label, n]) => (
               <div key={label}>
                 <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd className="font-mono text-lg text-text tnum">{n.toLocaleString('en-US')}</dd>
+                <dd className="font-mono text-lg text-text tnum">{num(n)}</dd>
               </div>
             ))}
           </dl>

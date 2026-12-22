@@ -6,6 +6,7 @@ import type { Citation } from '@shared/types';
 import { cn } from '@/lib/cn';
 import { buildMatcher, useAnswerEntities, type AnswerEntity, type EntityMatcher } from './entities';
 import { parseBlocks, snippet, toPlainText, type Block, type Inline } from './markdown';
+import { copy, fmt } from '@/content/copy';
 
 interface Ctx {
   matcher: EntityMatcher | null;
@@ -51,7 +52,7 @@ function CiteChip({ n, citations }: { n: number; citations: Citation[] }) {
       target="_blank"
       rel="noopener noreferrer"
       title={`${c.title || c.domain} · ${c.domain}`}
-      aria-label={`Source ${n}: ${c.domain}`}
+      aria-label={fmt(copy.misc.source, { n, domain: c.domain })}
       className={cn(cls, 'no-underline transition-colors hover:border-border-strong hover:text-text')}
     >
       {n}

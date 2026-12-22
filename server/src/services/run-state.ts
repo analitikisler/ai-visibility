@@ -2,6 +2,7 @@
 import { all, get, nowIso, parseJson, run } from '../db/index.ts';
 import type { EngineId, Run, RunMode, RunStatus } from '../../../shared/types.ts';
 import { notifyAfterRun } from './notify.ts';
+import { readPagesAfterRun } from './source-pages.ts';
 
 export interface RunRow {
   id: string; project_id: string; trigger: string; status: string; engines_json: string; total_jobs: number;
@@ -51,6 +52,7 @@ export function maybeFinishRun(runId: string): void {
   const error = r.failed_jobs ? `${r.failed_jobs} of ${r.total_jobs} jobs failed${firstError ? `: ${firstError}` : ''}`.slice(0, 300) : null;
   run('UPDATE runs SET status = ?, error = ?, finished_at = ? WHERE id = ?', [failed ? 'failed' : 'completed', error, nowIso(), runId]);
   notifyAfterRun(runId);
+  if (!failed) readPagesAfterRun(r.project_id);
 }
 
 export function failRun(runId: string, message: string): void {

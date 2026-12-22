@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { copy } from '@/content/copy';
 
 export type ToastTone = 'success' | 'error' | 'warning' | 'info';
 
@@ -104,7 +105,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   </button>
                 )}
               </div>
-              <button type="button" aria-label="Dismiss" onClick={() => dismiss(t.id)} className="rounded-sm p-0.5 text-subtle hover:text-text">
+              <button type="button" aria-label={copy.misc.dismiss} onClick={() => dismiss(t.id)} className="rounded-sm p-0.5 text-subtle hover:text-text">
                 <X size={14} strokeWidth={1.75} aria-hidden />
               </button>
             </div>

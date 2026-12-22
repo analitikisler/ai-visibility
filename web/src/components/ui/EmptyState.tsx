@@ -3,6 +3,7 @@ import { AlertTriangle, RotateCcw, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { errorMessage } from '@/lib/api';
 import { Button } from './Button';
+import { copy } from '@/content/copy';
 
 export interface EmptyStateProps {
   title: ReactNode;
@@ -83,7 +84,7 @@ export function ErrorState({ title = "Couldn't load this", error, detail, onRetr
       </div>
       <div className="max-w-md">
         <h3 className="text-base font-semibold text-strong">{title}</h3>
-        <p className="mt-1 text-sm text-muted-foreground">{detail ?? (error ? errorMessage(error) : 'Try again in a moment.')}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{detail ?? (error ? errorMessage(error) : copy.misc.tryAgain)}</p>
       </div>
       {onRetry && (
         <Button size="sm" icon={RotateCcw} onClick={onRetry} loading={retrying}>

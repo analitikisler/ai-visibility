@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { BRAND_COLOR, OTHER_COLOR } from '@/lib/colors';
 import { MINUS } from '@/lib/format';
+import { copy } from '@/content/copy';
 
 export interface DriverBarItem {
   id: string;
@@ -35,7 +36,7 @@ export function DriverBars({ items, brandName, leaderColor, selectedId, classNam
           <span aria-hidden className="size-2 rounded-xs" style={{ background: BRAND_COLOR }} />
           <span className="font-semibold text-text">{brandName}</span>
         </span>
-        <span>vs. the leading competitor on each driver</span>
+        <span>{copy.misc.vsLeader}</span>
       </div>
       <ul className="flex flex-col gap-1">
         {items.map((d) => {
@@ -48,7 +49,7 @@ export function DriverBars({ items, brandName, leaderColor, selectedId, classNam
                   <span className="truncate">{d.name}</span>
                   {d.addon}
                 </span>
-                <span className={cn('shrink-0 font-mono text-xs tnum', gap > 0 ? 'text-ok' : gap < 0 ? 'text-bad' : 'text-subtle')} title="Gap to leader">
+                <span className={cn('shrink-0 font-mono text-xs tnum', gap > 0 ? 'text-ok' : gap < 0 ? 'text-bad' : 'text-subtle')} title={copy.misc.gapToLeader}>
                   {gap > 0 ? `+${gap}` : gap < 0 ? `${MINUS}${Math.abs(gap)}` : '0'}
                   <span className="sr-only"> points vs {d.leaderName}</span>
                 </span>
@@ -58,7 +59,7 @@ export function DriverBars({ items, brandName, leaderColor, selectedId, classNam
                   <div className="h-full" style={{ width: `${Math.max(0, Math.min(100, d.score))}%`, background: BRAND_COLOR }} />
                 </div>
                 <span className="w-28 truncate text-right font-mono text-xs text-text tnum">
-                  {Math.round(d.score)} <span className="font-sans text-subtle">You</span>
+                  {Math.round(d.score)} <span className="font-sans text-subtle">{copy.misc.you}</span>
                 </span>
                 <div className="h-2 overflow-hidden rounded-xs bg-well" aria-hidden>
                   <div className="h-full" style={{ width: `${Math.max(0, Math.min(100, d.leaderScore))}%`, background: lc }} />

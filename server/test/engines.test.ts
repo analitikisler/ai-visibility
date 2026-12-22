@@ -89,3 +89,43 @@ test('a United States project sends what it sent before: no market sentence', as
 test('a market typed as a country name also sets the structured location where the API has one', async () => {
   for (const engine of ['chatgpt', 'claude'] as const) assert.match(await sentBody(engine, 'Germany'), /"country":"DE"/, engine);
 });
+
+// ---- cited vs merely found sources
+
+async function citationsOf(engine: EngineId, host: string, reply: unknown) {
+  const saved = REPLIES[host];
+  REPLIES[host] = reply;
+  try {
+    const r = await PROVIDERS[engine].search('q?', { apiKey: 'test-key-not-real', model: 'm', market: 'US' });
+    return r.citations.map((c) => `${c.url}${c.retrieved ? ' found' : ''}`);
+  } finally {
+    REPLIES[host] = saved;
+  }
+}
+
+test('Perplexity: results named by an inline marker are cited, the others only found', async () => {
+  const reply = (text: string, annotations: unknown[] = []) => ({ model: 'm', usage: {}, output: [
+    { type: 'search_results', results: [1, 2, 3, 4].map((id) => ({ id, url: `https://s${id}.example/`, title: '' })) },
+    { type: 'message', content: [{ type: 'output_text', text, annotations }] }] });
+  const from = (text: string, annotations?: unknown[]) => citationsOf('perplexity', 'api.perplexity.ai', reply(text, annotations));
+  assert.deepEqual(await from('Acme[1] or Beta [3, 4].'), ['https://s1.example/', 'https://s2.example/ found', 'https://s3.example/', 'https://s4.example/']);
+  assert.deepEqual(await from('Acme [web:2]. See [1](https://other.example).'), ['https://s1.example/ found', 'https://s2.example/', 'https://s3.example/ found', 'https://s4.example/ found']);
+  assert.deepEqual(await from('Acme.', [{ type: 'url_citation', url: 'https://s2.example/' }]), ['https://s2.example/']);
+});
+
+test('Gemini: chunks backing the answer are cited; without supports all are', async () => {
+  const reply = (supports?: unknown[]) => ({ usageMetadata: {}, candidates: [{ content: { parts: [{ text: 'ok' }] }, groundingMetadata: {
+    groundingChunks: ['a', 'b', 'c'].map((x) => ({ web: { uri: `https://${x}.example/`, title: x } })), ...(supports ? { groundingSupports: supports } : {}) } }] });
+  const host = 'generativelanguage.googleapis.com';
+  assert.deepEqual(await citationsOf('gemini', host, reply([{ groundingChunkIndices: [1] }, { groundingChunkIndices: [1, 2] }])),
+    ['https://b.example/', 'https://c.example/', 'https://a.example/ found']);
+  assert.deepEqual(await citationsOf('gemini', host, reply()), ['https://a.example/', 'https://b.example/', 'https://c.example/']);
+});
+
+test('Claude: search results stand in as found only when the answer cites nothing', async () => {
+  const reply = (citations?: unknown[]) => ({ ...(REPLIES['api.anthropic.com'] as object), content: [
+    { type: 'web_search_tool_result', tool_use_id: 't', content: [{ type: 'web_search_result', url: 'https://a.example/', title: 'A' }, { type: 'web_search_result', url: 'https://b.example/', title: 'B' }] },
+    { type: 'text', text: 'ok', ...(citations ? { citations } : {}) }] });
+  assert.deepEqual(await citationsOf('claude', 'api.anthropic.com', reply()), ['https://a.example/ found', 'https://b.example/ found']);
+  assert.deepEqual(await citationsOf('claude', 'api.anthropic.com', reply([{ type: 'web_search_result_location', url: 'https://b.example/', title: 'B' }])), ['https://b.example/']);
+});

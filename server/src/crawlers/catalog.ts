@@ -1,4 +1,6 @@
 // Agent / referrer catalog access for ingestion, audits and the demo seed (catalogs: data/ai-agents.ts, data/ai-referrers.ts).
+import { AGENT_DESCRIPTIONS_TR } from '../data/ai-agents-tr.ts';
+import { lang } from '../lib/lang.ts';
 import { AI_AGENTS, agentById, matchAgent } from '../data/ai-agents.ts';
 import { AI_REFERRERS, matchReferrer } from '../data/ai-referrers.ts';
 import type { AgentCategory, AiAgent, AiReferrer } from '../../../shared/types.ts';
@@ -10,7 +12,7 @@ export const AI_CATEGORIES: AgentCategory[] = ['training', 'search', 'user_fetch
 export const ALL_CATEGORIES: AgentCategory[] = ['training', 'search', 'user_fetch', 'agent', 'search_engine', 'seo_tool'];
 
 export function agentCatalog(): AiAgent[] {
-  return AI_AGENTS;
+  return lang() === 'tr' ? AI_AGENTS.map((a) => ({ ...a, description: AGENT_DESCRIPTIONS_TR[a.id] ?? a.description })) : AI_AGENTS;
 }
 
 export function referrerCatalog(): AiReferrer[] {

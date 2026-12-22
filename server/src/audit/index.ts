@@ -1,9 +1,10 @@
 // AI-readiness audit: fetch homepage + robots.txt + llms.txt + sitemap, build weighted checks, persist.
+import { L, lang, withLang } from '../lib/lang.ts';
 import { all, id, insert, nowIso, parseJson } from '../db/index.ts';
 import { agentCatalog } from '../crawlers/catalog.ts';
 import { assertPublicUrl, BlockedUrlError } from '../lib/safe-fetch.ts';
 import { recordEvent } from '../services/events.ts';
-import type { AuditResult, Project } from '../../../shared/types.ts';
+import type { AuditCheck, AuditResult, Project } from '../../../shared/types.ts';
 import { buildChecks, scoreCap, scoreChecks, type AuditFacts } from './checks.ts';
 import { fetchText, looksLikeHtml } from './http.ts';
 import { analyzeHtml, type PageAnalysis } from './page.ts';
@@ -39,16 +40,31 @@ function llmsFacts(r: Awaited<ReturnType<typeof fetchText>>, url: string): Audit
   };
 }
 
-/** Assembles the persisted AuditResult shape from facts. */
-function toResult(projectId: string, f: AuditFacts, page: PageAnalysis | null, rawRobots: string | undefined): AuditResult {
+/** The checks, with a note on top when the score is capped, in the current language. */
+function allChecks(f: AuditFacts): AuditCheck[] {
   const cap = scoreCap(f);
   const checks = buildChecks(f);
   if (cap) {
     checks.unshift({
-      id: 'score_cap', group: 'crawlability', title: `Score capped at ${cap.cap}`, status: 'info', weight: 0,
-      detail: `The score is limited to ${cap.cap} because ${cap.reason} — fix that first; other improvements can't compensate.`,
+      id: 'score_cap', group: 'crawlability', title: L(`Score capped at ${cap.cap}`, `Skor en fazla ${cap.cap}`), status: 'info', weight: 0,
+      detail: L(`The score is limited to ${cap.cap} because ${cap.reason} — fix that first; other improvements can't compensate.`, `Skor ${cap.cap} ile sınırlı, çünkü ${cap.reason}. Önce bunu düzeltin, diğer iyileştirmeler bunu telafi etmez.`),
     });
   }
+  return checks;
+}
+
+type StoredAudit = AuditResult & { checksTr?: AuditCheck[] };
+/** A stored audit in the reader's language; audits from before Turkish was added stay in English. */
+function localized({ checksTr, ...audit }: StoredAudit): AuditResult {
+  return checksTr && lang() === 'tr' ? { ...audit, checks: checksTr } : audit;
+}
+
+/** Assembles the persisted AuditResult shape from facts. */
+function toResult(projectId: string, f: AuditFacts, page: PageAnalysis | null, rawRobots: string | undefined): StoredAudit {
+  const cap = scoreCap(f);
+  const checks = withLang('en', () => allChecks(f));
+  // Kept in both languages: the facts behind the texts aren't stored, and either language may read the audit later.
+  const checksTr = withLang('tr', () => allChecks(f));
   return {
     id: id('aud'),
     projectId,
@@ -56,6 +72,7 @@ function toResult(projectId: string, f: AuditFacts, page: PageAnalysis | null, r
     score: scoreChecks(checks, cap?.cap),
     createdAt: nowIso(),
     checks,
+    checksTr,
     robots: { found: f.robots.found, agents: f.robots.agents, sitemaps: f.robots.parsed?.sitemaps ?? [], raw: rawRobots },
     llmsTxt: { found: f.llms.found, url: f.llms.url, bytes: f.llms.bytes, preview: f.llms.preview },
     page: {
@@ -74,7 +91,7 @@ function toResult(projectId: string, f: AuditFacts, page: PageAnalysis | null, r
 }
 
 /** Live audit of a URL. Never throws for network problems — unreachable sites yield failing checks. */
-export async function auditUrl(projectId: string, target: string, explicitScheme: boolean): Promise<AuditResult> {
+export async function auditUrl(projectId: string, target: string, explicitScheme: boolean): Promise<StoredAudit> {
   let home = await fetchText(target, { timeoutMs: 15_000 });
   if (home.status === null && !explicitScheme && target.startsWith('https://')) {
     const alt = await fetchText(target.replace(/^https:/, 'http:'), { timeoutMs: 10_000 });
@@ -123,7 +140,7 @@ export async function auditUrl(projectId: string, target: string, explicitScheme
 }
 
 /** Realistic sample audit for demo projects (their domain is fictional), flagged with `demo: true`. */
-export function demoAudit(project: Project): AuditResult {
+export function demoAudit(project: Project): StoredAudit {
   const origin = `https://${project.domain}`;
   const robotsText = [
     `# robots.txt for ${project.domain}`,
@@ -181,14 +198,15 @@ export function demoAudit(project: Project): AuditResult {
 const LEGACY_DEMO_PREFIX = 'Demo data: ';
 /** Parses a stored audit; older demo audits marked themselves with a text prefix — normalize those to `demo: true`. */
 function fromRow(json: string): AuditResult | null {
-  const a = parseJson<AuditResult | null>(json, null);
+  const stored = parseJson<StoredAudit | null>(json, null);
+  const a = stored && localized(stored);
   if (!a || !a.checks.some((c) => c.detail.startsWith(LEGACY_DEMO_PREFIX))) return a;
   return { ...a, demo: true, checks: a.checks.map((c) => ({ ...c, detail: c.detail.replace(LEGACY_DEMO_PREFIX, '') })) };
 }
 
-function save(result: AuditResult): AuditResult {
+function save(result: StoredAudit): AuditResult {
   insert('audits', { id: result.id, project_id: result.projectId, url: result.url, score: result.score, result_json: JSON.stringify(result), created_at: result.createdAt });
-  return result;
+  return localized(result);
 }
 
 /**

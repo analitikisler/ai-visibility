@@ -8,6 +8,7 @@ import { ProjectProvider, useProjectContext } from './ProjectContext';
 import { RunButton } from './RunButton';
 import { Sidebar } from './Sidebar';
 import { SimulatedBanner } from './SimulatedBanner';
+import { LanguageMenu } from './LanguageMenu';
 import { ThemeToggle } from './ThemeToggle';
 
 /**
@@ -44,6 +45,7 @@ function TopBar({ onOpenNav }: { onOpenNav: () => void }) {
         <div className="flex-1 md:hidden" />
         <div className="flex shrink-0 items-center gap-1.5">
           {ctx?.project && <RunButton />}
+          <LanguageMenu />
           <ThemeToggle />
           <Link
             to="/app/settings"

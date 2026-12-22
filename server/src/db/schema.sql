@@ -116,16 +116,33 @@ CREATE TABLE IF NOT EXISTS citations (
   project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   prompt_id     TEXT NOT NULL,
   engine        TEXT NOT NULL,
-  url           TEXT NOT NULL,
+  url           TEXT NOT NULL,         -- one spelling per page and project (see page_key)
   domain        TEXT NOT NULL,         -- normalized, no "www."
   title         TEXT NOT NULL DEFAULT '',
   position      INTEGER NOT NULL DEFAULT 1,
   source_type   TEXT NOT NULL DEFAULT 'third_party', -- 'own' | 'competitor' | 'third_party'
   competitor_id TEXT,
-  day           TEXT NOT NULL
+  day           TEXT NOT NULL,
+  page_key      TEXT NOT NULL DEFAULT '', -- the address without scheme, www., trailing slash and tracking parameters
+  retrieved     INTEGER NOT NULL DEFAULT 0 -- 1 = found by the engine's search but not credited in the answer; never counted as a citation
 );
 CREATE INDEX IF NOT EXISTS idx_citations_project_day ON citations(project_id, day);
 CREATE INDEX IF NOT EXISTS idx_citations_response ON citations(response_id);
+
+-- What a page cited in live answers says (services/source-pages.ts). One row per project: entities are the project's own.
+CREATE TABLE IF NOT EXISTS cited_pages (
+  project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  url           TEXT NOT NULL,         -- as in citations.url
+  status        TEXT NOT NULL,         -- CitedPageStatus
+  title         TEXT NOT NULL DEFAULT '',
+  page_type     TEXT NOT NULL DEFAULT 'other', -- CitedPageType
+  word_count    INTEGER NOT NULL DEFAULT 0,
+  updated_on    TEXT,                  -- 'YYYY-MM-DD' stated by the page
+  entities_json TEXT NOT NULL DEFAULT '[]',    -- CitedPageEntity[]
+  tracked_key   TEXT NOT NULL,         -- names and domains it was checked for
+  fetched_at    TEXT NOT NULL,
+  PRIMARY KEY (project_id, url)
+);
 
 -- AI-readiness site audits.
 CREATE TABLE IF NOT EXISTS audits (

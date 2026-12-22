@@ -136,6 +136,21 @@ function StatusMenu({ rec }: { rec: Recommendation }) {
   );
 }
 
+/** Evidence text with "(https://…)" turned into a link. */
+function EvidenceText({ text }: { text: string }) {
+  const m = /^(.*?)\((https?:\/\/\S+)\)(?=$|[\s,;])(.*)$/s.exec(text);
+  if (!m) return <>{text}</>;
+  return (
+    <>
+      {m[1]}
+      <a href={m[2]} target="_blank" rel="noopener noreferrer" title={m[2]} className="text-link hover:underline">
+        {new URL(m[2]!).hostname.replace(/^www\./, '')}
+      </a>
+      {m[3]}
+    </>
+  );
+}
+
 function Evidence({ items }: { items: string[] }) {
   const [all, setAll] = useState(false);
   if (items.length === 0) return null;
@@ -147,7 +162,9 @@ function Evidence({ items }: { items: string[] }) {
         {shown.map((e, i) => (
           <li key={i} className="flex gap-2">
             <span aria-hidden className="mt-[7px] size-1 shrink-0 rounded-xs bg-subtle" />
-            <span className="min-w-0">{e}</span>
+            <span className="min-w-0 break-words">
+              <EvidenceText text={e} />
+            </span>
           </li>
         ))}
       </ul>
@@ -216,6 +233,15 @@ function Outcome({ outcome: o }: { outcome: RecommendationOutcome }) {
           ? fmt(o.scope === 'prompts' ? P.outcome.prompts : P.outcome.all, { date: when, before: pct(o.before), after: pct(o.after), answers: num(o.answersAfter) })
           : fmt(P.outcome.noBaseline, { date: when })}
       </p>
+      {o.citations && (
+        <p>
+          {fmt(o.citations.scope === 'page' ? P.outcome.citedPage : P.outcome.citedSite, { before: pct(o.citations.before), after: pct(o.citations.after) })}
+          {o.citations.inconclusive && <span className="text-subtle"> {P.outcome.citedInconclusive}</span>}
+        </p>
+      )}
+      {o.pageNamesBrand !== undefined && (
+        <p>{o.pageNamesBrand === null ? P.outcome.pageNotReadYet : o.pageNamesBrand ? P.outcome.pageNamesYou : P.outcome.pageStillMissing}</p>
+      )}
       <p className="mt-0.5 text-xs text-subtle">{measured && o.inconclusive ? P.outcome.inconclusive : P.outcome.caveat}</p>
     </div>
   );

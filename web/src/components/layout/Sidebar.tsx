@@ -96,14 +96,14 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-14 shrink-0 items-center px-4">
-        <Link to="/app" onClick={onNavigate} className="rounded-sm text-text" aria-label="ai visibility projects">
+        <Link to="/app" onClick={onNavigate} className="rounded-sm text-text" aria-label={copy.misc.home}>
           <Logo size={22} title={null} />
         </Link>
       </div>
       <div className="px-3 pb-3">
         <ProjectSwitcher />
       </div>
-      <nav aria-label="Main" className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+      <nav aria-label={copy.misc.mainNav} className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
         {projectNav ? (
           NAV_SECTIONS.map((section) => (
             <div key={section.group} className="mt-3 first:mt-1">

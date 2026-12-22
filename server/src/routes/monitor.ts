@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { ENGINE_IDS } from '../engines/catalog.ts';
 import { getOverview, getPromptStats, getResponse, getSources, listResponses, type AggFilter } from '../services/monitor.ts';
 import { getProject } from '../services/projects.ts';
+import { startPageReading } from '../services/source-pages.ts';
 import { notFound, validate } from './projects.ts';
 
 const AggQuery = z.object({
@@ -39,6 +40,13 @@ const app = new Hono();
 app.get('/projects/:id/overview', (c) => c.json(getOverview(...aggregateArgs(c))));
 app.get('/projects/:id/prompt-stats', (c) => c.json(getPromptStats(...aggregateArgs(c))));
 app.get('/projects/:id/sources', (c) => c.json(getSources(...aggregateArgs(c))));
+
+// Reads the most-cited pages again in the background; poll GET /sources (`pageReading`) for progress.
+app.post('/projects/:id/source-pages/read', (c) => {
+  const project = getProject(c.req.param('id'));
+  if (!project) throw notFound('Project');
+  return c.json({ queued: startPageReading(project, { requested: true }) });
+});
 
 app.get('/projects/:id/responses', (c) => {
   const project = getProject(c.req.param('id'));

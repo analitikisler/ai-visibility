@@ -7,10 +7,11 @@ import { normalizeDomain } from '../analysis/citations.ts';
 import { get } from '../db/index.ts';
 import { claudeSentiment, ENGINE_IDS } from '../engines/catalog.ts';
 import {
-  addCompetitors, countSimulatedAnswers, createProject, createPrompts, deleteCompetitor, deleteProject, deletePrompt, getProject,
-  listCompetitors, listProjects, listPrompts, removeSimulatedAnswers, suggestProject, updateCompetitor, updateProject, updatePrompt,
+  addCompetitors, countSimulatedAnswers, createProject, createPrompts, deleteCompetitor, deleteProject, deletePrompt, getCompetitor,
+  getProject, listCompetitors, listProjects, listPrompts, removeSimulatedAnswers, suggestProject, updateCompetitor, updateProject, updatePrompt,
 } from '../services/projects.ts';
 import { seedDemo } from '../services/seed.ts';
+import { readPagesAfterChange } from '../services/source-pages.ts';
 import { projectSentimentStatus, queueProjectSentiment } from '../services/sentiment.ts';
 
 // ---------------------------------------------------------------- shared request helpers (used by Core's route modules)
@@ -111,6 +112,7 @@ app.put('/projects/:id', async (c) => {
   const patch = validate(ProjectPatchSchema, await readJson(c));
   const p = updateProject(c.req.param('id'), patch);
   if (!p) throw notFound('Project');
+  readPagesAfterChange(p.id);
   return c.json(p);
 });
 
@@ -126,17 +128,21 @@ app.post('/projects/:id/competitors', async (c) => {
   const p = projectOr404(c.req.param('id'));
   const body = validate(z.union([CompetitorSchema, z.array(CompetitorSchema).min(1).max(20)]), await readJson(c));
   const created = addCompetitors(p.id, Array.isArray(body) ? body : [body]);
+  readPagesAfterChange(p.id);
   return c.json(Array.isArray(body) ? created : created[0], 201);
 });
 
 app.put('/competitors/:cid', async (c) => {
   const updated = updateCompetitor(c.req.param('cid'), validate(CompetitorPatchSchema, await readJson(c)));
   if (!updated) throw notFound('Competitor');
+  readPagesAfterChange(updated.projectId);
   return c.json(updated);
 });
 
 app.delete('/competitors/:cid', (c) => {
-  if (!deleteCompetitor(c.req.param('cid'))) throw notFound('Competitor');
+  const competitor = getCompetitor(c.req.param('cid'));
+  if (!competitor || !deleteCompetitor(competitor.id)) throw notFound('Competitor');
+  readPagesAfterChange(competitor.projectId);
   return c.json({ ok: true });
 });
 

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type MouseEvent, type ReactNode } from 'react
 import { X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { IconButton } from './IconButton';
+import { copy } from '@/content/copy';
 
 /**
  * Shared native-<dialog> behavior: showModal() gives focus trapping, Esc, inert background and the
@@ -98,7 +99,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
                 </p>
               )}
             </div>
-            <IconButton icon={X} label="Close" size="sm" onClick={onClose} className="-mr-1.5 -mt-1" />
+            <IconButton icon={X} label={copy.common.close} size="sm" onClick={onClose} className="-mr-1.5 -mt-1" />
           </div>
           {children && <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>}
           {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">{footer}</div>}
@@ -153,7 +154,7 @@ export function Drawer({ open, onClose, title, description, children, footer, si
                 )}
                 {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
               </div>
-              <IconButton icon={X} label="Close" size="sm" onClick={onClose} className="-mr-1.5" />
+              <IconButton icon={X} label={copy.common.close} size="sm" onClick={onClose} className="-mr-1.5" />
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>

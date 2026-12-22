@@ -44,6 +44,7 @@ import { cn } from '@/lib/cn';
 import { AGENT_CATEGORY_COLORS } from '@/lib/colors';
 import { useFilters } from '@/lib/filters';
 import { compact, date, dateTime, num, pct, relativeTime } from '@/lib/format';
+import { lower } from '@/lib/lang';
 
 const P = copy.pages.crawlers;
 const C = P.columns;
@@ -355,7 +356,7 @@ function PlatformsPanel({ ov, onOperator }: { ov: CrawlerOverview; onOperator: (
             center={
               <>
                 <span className="font-display font-heading text-xl leading-7 tracking-[-0.012em] text-strong tnum">{compact(total)}</span>
-                <span className="text-2xs text-subtle">{C.visits.toLowerCase()}</span>
+                <span className="text-2xs text-subtle">{lower(C.visits)}</span>
               </>
             }
           />

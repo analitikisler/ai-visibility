@@ -52,6 +52,7 @@ import { heatStep, OTHER_COLOR } from '@/lib/colors';
 import { ENGINES } from '@/lib/engines';
 import { useFilterSearch, useFilters } from '@/lib/filters';
 import { num, pct, position, relativeTime } from '@/lib/format';
+import { fold, lower } from '@/lib/lang';
 
 const P = copy.pages.prompts;
 const COLS = P.columns;
@@ -117,7 +118,7 @@ function EngineCell({ stat, engine }: { stat: PromptStat; engine: EngineInfo }) 
           {has ? (
             <span className="block text-muted-foreground">
               {copy.metrics.visibility} <span className="font-mono text-text">{text}</span> · {copy.metrics.avgPositionShort}{' '}
-              <span className="font-mono text-text">{position(e.position)}</span> · {plural(e.responses, { one: '1 answer', other: '{count} answers' })}
+              <span className="font-mono text-text">{position(e.position)}</span> · {plural(e.responses, copy.misc.answers)}
             </span>
           ) : (
             <span className="block text-muted-foreground">{P.status.noData}</span>
@@ -437,7 +438,7 @@ function PromptDrawer({ stat, engines, onClose, onEdit }: { stat: PromptStat | n
               <div className="eyebrow">{copy.metrics.visibility}</div>
               <div className="mt-1 flex items-center gap-2">
                 <span className="font-display font-heading text-2xl tracking-[-0.012em] text-strong tnum">{stat.responses ? pct(stat.visibility) : '—'}</span>
-                <Sparkline values={stat.trend} domain={[0, 1]} width={56} height={22} label={`${copy.metrics.visibility} trend`} />
+                <Sparkline values={stat.trend} domain={[0, 1]} width={56} height={22} label={fmt(copy.misc.trend, { metric: copy.metrics.visibility })} />
               </div>
             </div>
             <div>
@@ -524,11 +525,11 @@ export default function PromptsPage() {
   }, [list, isLost]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = fold(query.trim());
     return list.filter((s) => {
       if (tab === 'lost' ? !isLost(s) : tab !== 'all' && s.prompt.tier !== tab) return false;
       if (!q) return true;
-      return s.prompt.text.toLowerCase().includes(q) || s.prompt.topic.toLowerCase().includes(q) || copy.labels.intent[s.prompt.intent].toLowerCase().includes(q);
+      return fold(s.prompt.text).includes(q) || fold(s.prompt.topic).includes(q) || fold(copy.labels.intent[s.prompt.intent]).includes(q);
     });
   }, [list, tab, query, isLost]);
 
@@ -785,7 +786,7 @@ export default function PromptsPage() {
               if (openId === deleting.id) openPrompt(null);
               setDeleting(null);
             },
-            onError: (e) => toast.error(fmt(copy.app.errors.deleteFailed, { name: P.columns.prompt.toLowerCase() }), errorMessage(e)),
+            onError: (e) => toast.error(fmt(copy.app.errors.deleteFailed, { name: lower(P.columns.prompt) }), errorMessage(e)),
           })
         }
       />

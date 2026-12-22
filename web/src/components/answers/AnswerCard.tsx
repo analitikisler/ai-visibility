@@ -122,6 +122,11 @@ function SourceRow({ c, colors }: { c: Citation; colors: Record<string, string> 
             <Dot color={color} size={6} />
             {copy.labels.sourceType[c.sourceType]}
           </span>
+          {c.retrieved && (
+            <Badge tone="outline" title={D.foundOnlyHint}>
+              {D.foundOnly}
+            </Badge>
+          )}
         </p>
       </div>
     </li>
@@ -288,6 +293,7 @@ export interface AnswerListItemProps {
 export function AnswerListItem({ answer, onOpen, selected, hidePrompt, entities }: AnswerListItemProps) {
   const colorOf = useMentionColor();
   const mentions = [...answer.mentions].sort(byPosition);
+  const citedCount = answer.citations.filter((c) => !c.retrieved).length;
   const shown = mentions.slice(0, 5);
   const brandMention = mentions.find((m) => m.entityType === 'brand');
   const name = engineName(answer.engine);
@@ -324,7 +330,7 @@ export function AnswerListItem({ answer, onOpen, selected, hidePrompt, entities 
         // Lead with the sentence that names the brand, so the highlight is visible in the list.
         <AnswerSnippet text={answer.text} from={brandMention?.context} max={260} entities={entities} className="mt-1.5 line-clamp-3" />
       )}
-      {(shown.length > 0 || answer.citations.length > 0) && (
+      {(shown.length > 0 || citedCount > 0) && (
         <span className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
           {shown.map((m) => (
             <span key={`${m.entityType}-${m.competitorId ?? 'b'}`} className="inline-flex min-w-0 items-center gap-1.5">
@@ -334,7 +340,7 @@ export function AnswerListItem({ answer, onOpen, selected, hidePrompt, entities 
             </span>
           ))}
           {mentions.length > shown.length && <span className="text-subtle">+{mentions.length - shown.length}</span>}
-          {answer.citations.length > 0 && <span className="ml-auto text-subtle">{plural(answer.citations.length, L.citations)}</span>}
+          {citedCount > 0 && <span className="ml-auto text-subtle">{plural(citedCount, L.citations)}</span>}
         </span>
       )}
     </button>

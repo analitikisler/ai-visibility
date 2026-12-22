@@ -23,7 +23,7 @@ export function FilterBar({ engines = ENGINE_IDS, showRange = true, showEngine =
     ...ENGINE_IDS.filter((e) => engines.includes(e) || e === engine).map((e) => ({ value: e, label: ENGINES[e].name })),
   ];
   return (
-    <div className={cn('flex items-center gap-2', className)} role="group" aria-label="Filters">
+    <div className={cn('flex items-center gap-2', className)} role="group" aria-label={copy.misc.filters}>
       {showRange && (
         <Select<string>
           size={size}

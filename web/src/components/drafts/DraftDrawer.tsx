@@ -9,13 +9,14 @@ import { errorMessage, useDeleteDraft, useDrafts, useRecommendations, useUpdateD
 import { relativeTime } from '@/lib/format';
 import { DraftKindIcon, DraftModeBadge, DraftStatusBadge } from './DraftBadges';
 import { downloadText, draftFile } from './draftFiles';
+import { lower } from '@/lib/lang';
 
 const D = copy.recommendations.drafts;
 const E = D.editor;
 const W = copy.pages.actions.drawer;
 
 /** "Comparison page" → "comparison page" mid-sentence; acronyms ("FAQ page") and file names stay as they are. */
-const inSentence = (label: string) => (/^[A-Z][a-z]/.test(label) ? label.charAt(0).toLowerCase() + label.slice(1) : label);
+const inSentence = (label: string) => (/^\p{Lu}\p{Ll}/u.test(label) ? lower(label.charAt(0)) + label.slice(1) : label);
 
 export interface DraftDrawerProps {
   projectId: string;

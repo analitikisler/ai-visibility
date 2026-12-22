@@ -12,19 +12,26 @@ import { NO_USAGE, type BatchAdapter, type EngineCitation, type EngineUsage, typ
 interface ResponsesOutput {
   type: string;
   content?: { type: string; text?: string; annotations?: { type: string; url?: string; title?: string }[] }[];
-  results?: { url?: string; title?: string }[];
+  results?: { id?: number | string; url?: string; title?: string }[];
 }
 interface ResponsesBody { model?: string; output?: ResponsesOutput[] }
+
+/** Result ids an answer credits with inline markers: "[1]", "[2, 3]", "[web:1]" (Perplexity). */
+export function markedIds(text: string): Set<string> {
+  // "[1](https://…)" is an ordinary link.
+  const groups = text.matchAll(/\[((?:web:)?\d{1,3}(?:\s*,\s*(?:web:)?\d{1,3})*)\](?!\()/g);
+  return new Set([...groups].flatMap((m) => m[1]!.split(',').map((x) => x.trim().replace('web:', ''))));
+}
 
 /** Answer text, `url_citation` annotations and `search_results` items from a Responses-API output list. */
 function parseResponses(res: ResponsesBody): { text: string; citations: EngineCitation[]; searchCalls: number } {
   const parts: string[] = [];
   const cited: EngineCitation[] = [];
-  const results: EngineCitation[] = [];
+  const results: (EngineCitation & { id: string })[] = [];
   let searchCalls = 0;
   for (const item of res.output ?? []) {
     if (item.type === 'web_search_call') searchCalls++;
-    if (item.type === 'search_results') for (const r of item.results ?? []) if (r.url) results.push({ url: r.url, title: r.title ?? '' });
+    if (item.type === 'search_results') for (const r of item.results ?? []) if (r.url) results.push({ id: String(r.id ?? results.length + 1), url: r.url, title: r.title ?? '' });
     if (item.type !== 'message') continue;
     for (const c of item.content ?? []) {
       if (c.type !== 'output_text' || !c.text) continue;
@@ -32,7 +39,11 @@ function parseResponses(res: ResponsesBody): { text: string; citations: EngineCi
       for (const a of c.annotations ?? []) if (a.type === 'url_citation' && a.url) cited.push({ url: a.url, title: a.title && !/^\d+$/.test(a.title) ? a.title : '' });
     }
   }
-  return { text: parts.join('\n\n').trim(), citations: cited.length ? cited : results, searchCalls };
+  const text = parts.join('\n\n').trim();
+  // Without annotations, results keep their order (inline markers point at it) and those no marker names count as found only.
+  const marked = markedIds(text);
+  const citations = cited.length ? cited : results.map(({ id, ...r }) => (marked.has(id) ? r : { ...r, retrieved: true }));
+  return { text, citations, searchCalls };
 }
 
 interface ResponsesUsage {
@@ -167,7 +178,12 @@ const perplexity: LiveProvider = {
 
 interface GeminiCandidate {
   content?: { parts?: { text?: string; thought?: boolean }[] };
-  groundingMetadata?: { groundingChunks?: { web?: { uri?: string; title?: string } }[]; webSearchQueries?: string[] };
+  groundingMetadata?: {
+    groundingChunks?: { web?: { uri?: string; title?: string } }[];
+    /** Which chunks back which part of the answer. */
+    groundingSupports?: { groundingChunkIndices?: number[] }[];
+    webSearchQueries?: string[];
+  };
 }
 interface GeminiUsage {
   promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number;
@@ -217,9 +233,16 @@ const geminiRequest = (promptText: string, market?: string) => {
 
 async function geminiResult(res: GeminiResponse, model: string): Promise<SearchResult> {
   const cand = res.candidates?.[0];
-  const chunks = (cand?.groundingMetadata?.groundingChunks ?? []).slice(0, 8);
-  const citations = await Promise.all(chunks.filter((c) => c.web?.uri).map((c) => resolveGrounding(c.web!.uri!, c.web!.title ?? '')));
-  return { text: geminiText(res), citations, model: res.modelVersion ?? model, usage: geminiUsage(res.usageMetadata, cand?.groundingMetadata?.webSearchQueries?.length ?? 0) };
+  const meta = cand?.groundingMetadata;
+  const backing = new Set((meta?.groundingSupports ?? []).flatMap((s) => s.groundingChunkIndices ?? []));
+  // Without supports there is no telling chunks apart, so all count as cited.
+  const chunks = (meta?.groundingChunks ?? [])
+    .map((c, i) => ({ uri: c.web?.uri, title: c.web?.title ?? '', retrieved: backing.size > 0 && !backing.has(i) }))
+    .filter((c) => c.uri)
+    .sort((a, b) => Number(a.retrieved) - Number(b.retrieved))
+    .slice(0, 8);
+  const citations = await Promise.all(chunks.map(async (c) => ({ ...(await resolveGrounding(c.uri!, c.title)), ...(c.retrieved ? { retrieved: true } : {}) })));
+  return { text: geminiText(res), citations, model: res.modelVersion ?? model, usage: geminiUsage(res.usageMetadata, meta?.webSearchQueries?.length ?? 0) };
 }
 
 interface GeminiInline { response?: GeminiResponse; error?: { message?: string }; metadata?: { key?: string } }

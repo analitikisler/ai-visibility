@@ -17,6 +17,7 @@ import {
   type SeriesDef,
   type ValueFormat,
 } from './common';
+import { copy, fmt as fill } from '@/content/copy';
 
 type Row = Record<string, string | number | null | undefined>;
 
@@ -98,7 +99,7 @@ export function StackedAreaChart({
     });
     const total = normalize ? (row.__total as number) : series.reduce((t, s) => t + (typeof row[s.key] === 'number' ? (row[s.key] as number) : 0), 0);
     // One series: its row already is the total.
-    const footer = series.length > 1 ? `Total ${normalize ? num(total) : formatValue(total, format)}` : undefined;
+    const footer = series.length > 1 ? fill(copy.misc.total, { value: normalize ? num(total) : formatValue(total, format) }) : undefined;
     return <ChartTooltipBox title={dayLabel(String(label ?? row[xKey]))} rows={list} footer={footer} />;
   };
 
@@ -125,7 +126,7 @@ export function StackedAreaChart({
   return (
     <div className={cn('min-w-0', className)}>
       {legend && series.length > 1 && <ChartLegend className="mb-3" items={[...series].reverse()} />}
-      <div role="img" aria-label={ariaLabel ?? `Stacked trend of ${series.map((s) => s.name).join(', ')}`} style={{ height }}>
+      <div role="img" aria-label={ariaLabel ?? fill(copy.misc.stackedTrendOf, { names: series.map((s) => s.name).join(', ') })} style={{ height }}>
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 600, height }}>
           {bars ? (
             <BarChart data={rows} margin={{ top: 4, right: 8, bottom: 0, left: 0 }} barCategoryGap="20%" accessibilityLayer={false}>

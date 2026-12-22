@@ -1,5 +1,6 @@
 // Cost controls: settings (monthly budget, scheduled mode, same-day reuse), month-to-date spend and the budget gate
 // that every live call and batch submission passes through. Spend is estimated at list prices (engines/pricing.ts).
+import { L, withLang } from '../lib/lang.ts';
 import { get, getSetting, setSetting } from '../db/index.ts';
 import type { CostSettings, RunMode } from '../../../shared/types.ts';
 import { notify } from './notify.ts';
@@ -55,12 +56,15 @@ export function assertBudget(estimateUsd: number): void {
   const { monthlyBudgetUsd } = costSettings();
   const spent = monthSpendUsd() + reservedUsd;
   if (spent + estimateUsd > monthlyBudgetUsd) {
-    notify('budget_reached', {
-      title: 'Monthly budget reached',
-      text: `Estimated live spend is $${spent.toFixed(2)} of the $${monthlyBudgetUsd.toFixed(2)} monthly budget. Live checks are paused until it is raised or the month ends.`,
+    // Not tied to one project: in Turkish when every real project is.
+    const other = get("SELECT 1 FROM projects WHERE is_demo = 0 AND language NOT LIKE 'tr%' LIMIT 1");
+    const turkish = !other && !!get('SELECT 1 FROM projects WHERE is_demo = 0 LIMIT 1');
+    withLang(turkish ? 'tr' : 'en', () => notify('budget_reached', {
+      title: L('Monthly budget reached', 'Aylık bütçe doldu'),
+      text: L(`Estimated live spend is $${spent.toFixed(2)} of the $${monthlyBudgetUsd.toFixed(2)} monthly budget. Live checks are paused until it is raised or the month ends.`, `Tahminî canlı harcama, aylık $${monthlyBudgetUsd.toFixed(2)} bütçenin $${spent.toFixed(2)} kadarına ulaştı. Bütçe artırılana ya da ay bitene kadar canlı kontroller durdu.`),
       data: { spentUsd: Math.round(spent * 100) / 100, budgetUsd: monthlyBudgetUsd },
       once: { key: 'budget_reached', value: monthStart() },
-    });
+    }));
     throw new BudgetError(
       `Monthly budget reached ($${spent.toFixed(2)} of $${monthlyBudgetUsd.toFixed(2)} used). Raise it in Workspace settings to keep checking live.`,
     );

@@ -21,7 +21,7 @@ export function Pagination({ total, limit, offset, onOffsetChange, busy, classNa
   const to = Math.min(total, offset + limit);
   const P = copy.common.pagination;
   return (
-    <nav aria-label="Pagination" className={cn('flex items-center justify-between gap-3', className)}>
+    <nav aria-label={copy.misc.pagination} className={cn('flex items-center justify-between gap-3', className)}>
       <p className="font-mono text-xs text-muted-foreground tnum" aria-live="polite">
         {fmt(P.range, { from: num(from), to: num(to), total: num(total) })}
       </p>

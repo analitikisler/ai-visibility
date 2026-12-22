@@ -1,6 +1,7 @@
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { formatDelta, type DeltaKind } from '@/lib/format';
+import { copy } from '@/content/copy';
 
 export interface DeltaBadgeProps {
   delta: number | null | undefined;
@@ -30,10 +31,10 @@ export function DeltaBadge({ delta, kind, invert, variant = 'soft', size = 'sm',
   const formatted = formatDelta(delta, kind, { invert });
   const d = muted ? { ...formatted, tone: 'neutral' as const } : formatted;
   const Icon = d.direction === 'up' ? ArrowUpRight : d.direction === 'down' ? ArrowDownRight : Minus;
-  const verdict = muted ? 'within the margin of error' : d.tone === 'good' ? 'improved' : d.tone === 'bad' ? 'worse' : d.direction === 'none' ? 'no previous data' : 'no change';
+  const verdict = copy.misc.change[muted ? 'noise' : d.tone === 'good' ? 'good' : d.tone === 'bad' ? 'bad' : d.direction === 'none' ? 'none' : 'same'];
   return (
     <span
-      title={d.direction === 'none' ? 'No data for the previous period' : undefined}
+      title={d.direction === 'none' ? copy.misc.noPrevious : undefined}
       className={cn(
         'inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-sm font-mono font-medium tnum',
         variant === 'soft' && (size === 'sm' ? 'h-5 px-1 text-2xs' : 'h-6 px-1.5 text-xs'),

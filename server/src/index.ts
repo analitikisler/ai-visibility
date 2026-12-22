@@ -24,6 +24,9 @@ import insights from './routes/insights.ts';
 import audit from './routes/audit.ts';
 import crawlers from './routes/crawlers.ts';
 import ingest from './routes/ingest.ts';
+import { upgradeCitations } from './services/citation-rule.ts';
+import { toLang, withLang } from './lib/lang.ts';
+import { translateError } from './lib/phrases-tr.ts';
 import { startScheduler } from './services/scheduler.ts';
 import { startSentimentWorker } from './services/sentiment.ts';
 import { backfillIngestTokens, rescoreNewSentimentLanguages } from './services/projects.ts';
@@ -37,6 +40,13 @@ sealSecretSettings();
 
 const app = new Hono();
 if (process.env.NODE_ENV !== 'production') app.use('/api/*', logger());
+
+// The interface's language: findings, actions and errors are written in it. Public endpoints stay in English.
+app.use('/api/*', async (c, next) => {
+  if (toLang(c.req.header('x-lang')) !== 'tr' || isPublic(c.req.path)) return next();
+  await withLang('tr', next);
+  if (c.res.status >= 400 && c.res.headers.get('content-type')?.includes('application/json')) c.res = await translateError(c.res);
+});
 
 // Public ingestion endpoints (called from customers' servers/sites) need open CORS.
 app.use('/api/ingest/*', cors({ origin: '*' }));
@@ -156,6 +166,11 @@ if (existsSync(WEB_DIST)) {
 const server = serve({ fetch: app.fetch, port: PORT }, (info) => {
   console.log(`[server] listening on http://localhost:${info.port}`);
   backfillIngestTokens();
+  try {
+    upgradeCitations();
+  } catch (err) {
+    console.error('[citations] could not upgrade stored citations', err);
+  }
   try {
     rescoreNewSentimentLanguages();
   } catch (err) {

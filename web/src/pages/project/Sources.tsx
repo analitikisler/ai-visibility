@@ -1,12 +1,15 @@
 // Sources: which sites AI answers cite (yours / competitors' / third-party), per-domain detail with
 // sample pages, and the "cited without you" gaps that make the best outreach targets.
-import { Fragment, useMemo, useState } from 'react';
-import { ArrowRight, ChevronDown, ChevronRight, ExternalLink, Search, Target, X } from 'lucide-react';
-import type { SourceStat, SourceType, SourcesView } from '@shared/types';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { ArrowRight, ChevronDown, ChevronRight, ExternalLink, RefreshCw, Search, Target, X } from 'lucide-react';
+import type { CitedPage, SourceStat, SourceType, SourcesView } from '@shared/types';
 import { RunCheckEmpty } from '@/components/answers';
 import { DonutChart, type DonutDatum } from '@/components/charts';
 import { useProject } from '@/components/layout';
 import {
+  Badge,
+  Button,
   ButtonLink,
   Card,
   CardHeader,
@@ -28,14 +31,16 @@ import {
   Tr,
   useSort,
   useTabParam,
+  useToast,
 } from '@/components/ui';
 import { copy, fmt, plural } from '@/content/copy';
-import { useSources } from '@/lib/api';
+import { errorMessage, useReadSourcePages, useSources } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { SOURCE_TYPE_COLORS } from '@/lib/colors';
 import { ENGINE_IDS, ENGINES, isEngineId } from '@/lib/engines';
 import { useFilterSearch, useFilters } from '@/lib/filters';
-import { num, pct } from '@/lib/format';
+import { dayLabel, num, pct } from '@/lib/format';
+import { fold, lower } from '@/lib/lang';
 
 
 /** Engines in canonical order (ChatGPT, Claude, Gemini…) so the marks line up row to row. */
@@ -105,6 +110,7 @@ function TypeCard({ view }: { view: SourcesView }) {
       </div>
       <p className="mt-auto border-t border-border px-4 py-3 text-[13px] text-muted-foreground">
         {fmt(S.insights.thirdParty, { share: pct(share('third_party')) })} {fmt(S.insights.own, { share: pct(share('own')) })}
+        {view.retrievedOnly > 0 && ` ${plural(view.retrievedOnly, S.foundOnly)}`}
       </p>
     </Card>
   );
@@ -133,7 +139,7 @@ function GapCard({ gaps, onPick }: { gaps: SourceStat[]; onPick: (domain: string
                   </button>
                   <span className="flex items-center gap-3 font-mono text-xs tnum">
                     <span className="text-muted-foreground">
-                      {num(g.citations)} {copy.metrics.citations.toLowerCase()}
+                      {num(g.citations)} {lower(copy.metrics.citations)}
                     </span>
                     <span className="text-warn sm:w-36 sm:text-right">{fmt(S.gapRate, { rate: pct(g.brandMentionedRate) })}</span>
                   </span>
@@ -152,6 +158,54 @@ function GapCard({ gaps, onPick }: { gaps: SourceStat[]; onPick: (domain: string
   );
 }
 
+/** What a cited page says: whether it names you, which competitors it names, its type and date. */
+function PageFacts({ page }: { page: CitedPage }) {
+  const T = S.page;
+  if (page.status !== 'read' && page.status !== 'partial') return <Badge tone="outline">{T[page.status]}</Badge>;
+  const brand = page.entities.some((e) => e.key === 'brand');
+  const others = page.entities.filter((e) => e.key !== 'brand' && e.count > 0).map((e) => e.name);
+  const detail = [T.types[page.pageType], others.length ? fmt(T.names, { names: others.join(', ') }) : null, page.updatedOn ? fmt(T.updated, { date: dayLabel(page.updatedOn, { year: true }) }) : null];
+  return (
+    <>
+      {brand ? <Badge tone="success">{T.namesYou}</Badge> : page.status === 'read' ? <Badge tone="warning">{T.missesYou}</Badge> : <Badge tone="outline">{T.partial}</Badge>}
+      <span className="text-xs text-subtle">{detail.filter(Boolean).join(' · ')}</span>
+    </>
+  );
+}
+
+/** How many cited pages have been read, with a button to read them again. Absent for simulated answers (made-up URLs). */
+function PageReading({ state }: { state: SourcesView['pageReading'] }) {
+  const { projectId } = useProject();
+  const read = useReadSourcePages(projectId);
+  const toast = useToast();
+  const qc = useQueryClient();
+  const was = useRef(state.running);
+  useEffect(() => {
+    // What the pages say feeds the diagnosis and the actions.
+    if (was.current && !state.running) for (const part of ['diagnose', 'recommendations', 'report']) void qc.invalidateQueries({ queryKey: ['p', projectId, part] });
+    was.current = state.running;
+  }, [state.running, qc, projectId]);
+  if (!state.total) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted-foreground">
+      <span role="status">{state.running ? `${S.reading.running} ` : ''}{fmt(S.reading.status, { read: num(state.read), total: num(state.total) })}{state.unreadable ? ` ${plural(state.unreadable, S.reading.unreadable)}` : ''}</span>
+      <Button
+        size="sm"
+        icon={RefreshCw}
+        loading={state.running || read.isPending}
+        onClick={() =>
+          read.mutate(undefined, {
+            onSuccess: (r) => { if (!r.queued) toast.success(S.reading.upToDate); },
+            onError: (e) => toast.error(S.reading.failed, errorMessage(e)),
+          })
+        }
+      >
+        {S.reading.cta}
+      </Button>
+    </div>
+  );
+}
+
 function SampleUrls({ s }: { s: SourceStat }) {
   const { projectId } = useProject();
   const filterSearch = useFilterSearch();
@@ -165,12 +219,19 @@ function SampleUrls({ s }: { s: SourceStat }) {
       </div>
       <ul className="space-y-1.5">
         {s.sampleUrls.map((u) => (
-          <li key={u.url} className="flex min-w-0 items-center justify-between gap-4 text-[13px]">
-            <a href={u.url} target="_blank" rel="noopener noreferrer" className="group inline-flex min-w-0 items-center gap-1.5 text-text hover:text-link">
-              <span className="truncate">{u.title || u.url}</span>
-              <ExternalLink size={12} strokeWidth={1.75} aria-hidden className="shrink-0 text-subtle group-hover:text-link" />
-              <span className="sr-only">({S.openPage})</span>
-            </a>
+          <li key={u.url} className="flex min-w-0 items-start justify-between gap-4 text-[13px]">
+            <div className="flex min-w-0 flex-col gap-1">
+              <a href={u.url} target="_blank" rel="noopener noreferrer" className="group inline-flex min-w-0 items-center gap-1.5 text-text hover:text-link">
+                <span className="truncate">{u.page?.title || u.title || u.url}</span>
+                <ExternalLink size={12} strokeWidth={1.75} aria-hidden className="shrink-0 text-subtle group-hover:text-link" />
+                <span className="sr-only">({S.openPage})</span>
+              </a>
+              {u.page && (
+                <span className="flex flex-wrap items-center gap-2">
+                  <PageFacts page={u.page} />
+                </span>
+              )}
+            </div>
             <span className="shrink-0 font-mono text-xs text-subtle tnum">{plural(u.count, S.pageCount)}</span>
           </li>
         ))}
@@ -189,8 +250,8 @@ function DomainTable({ view, focus, setFocus }: { view: SourcesView; focus: stri
   const compName = (id: string | null) => project.competitors.find((c) => c.id === id)?.name;
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return view.sources.filter((s) => (tab === 'all' || s.sourceType === tab) && (!q || s.domain.includes(q) || s.sampleUrls.some((u) => u.title.toLowerCase().includes(q))));
+    const q = fold(query.trim());
+    return view.sources.filter((s) => (tab === 'all' || s.sourceType === tab) && (!q || s.domain.includes(q) || s.sampleUrls.some((u) => fold(u.title).includes(q))));
   }, [view.sources, tab, query]);
   const { rows, sortProps } = useSort(
     filtered,
@@ -403,6 +464,7 @@ export default function SourcesPage() {
           <TypeCard view={view} />
           <GapCard gaps={gaps} onPick={pick} />
         </div>
+        <PageReading state={view.pageReading} />
         <DomainTable view={view} focus={focus} setFocus={setFocus} />
       </div>
     );

@@ -103,11 +103,11 @@ function parseBlocks(blocks: BlockLike[]): { text: string; citations: EngineCita
     } else if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) {
       // Success content is a list of results; an error is a single object (skipped).
       for (const r of b.content as { type?: string; url?: string; title?: string }[]) {
-        if (r.type === 'web_search_result' && r.url) searched.push({ url: r.url, title: r.title ?? '' });
+        if (r.type === 'web_search_result' && r.url) searched.push({ url: r.url, title: r.title ?? '', retrieved: true });
       }
     }
   }
-  // Prefer sources the answer actually cites; fall back to the top search results.
+  // Prefer sources the answer actually cites; fall back to the top search results, marked as found only.
   return { text: text.trim(), citations: cited.length ? cited : searched.slice(0, 5) };
 }
 

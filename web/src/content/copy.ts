@@ -7,7 +7,12 @@
 //   values in shared/types.ts, so `copy.labels.tier[prompt.tier]` type-checks.
 // - Numbers are formatted by the caller before they
 //   go into a template: pass "38%", "+6 pts", "#2.4", never raw ratios.
+// - English lives here, Turkish in ./tr. `copy` is the one for the reader's language (lib/lang.ts).
 // ============================================================================
+
+import { lang } from '../lib/lang';
+import { overlay } from './merge';
+import { tr } from './tr';
 
 type Vars = Record<string, string | number | null | undefined>;
 
@@ -24,7 +29,7 @@ export function plural(count: number, forms: { readonly one: string; readonly ot
   return fmt(count === 1 ? forms.one : forms.other, { count, ...vars });
 }
 
-export const copy = {
+export const en = {
   // ------------------------------------------------------------------ app shell
   app: {
     name: 'ai visibility',
@@ -157,6 +162,7 @@ export const copy = {
       downloaded: '{file} downloaded.',
     },
 
+    language: { label: 'Language' },
     theme: {
       label: 'Theme',
       light: 'Light',
@@ -812,6 +818,7 @@ export const copy = {
         competitor: '{name} is cited {ratio}× more often than you.',
       },
       totals: '{count} citations in this period',
+      foundOnly: { one: '1 more page was found by an engine’s search but not cited, so it isn’t counted.', other: '{count} more pages were found by engines’ searches but not cited, so they aren’t counted.' },
       openPage: 'Open page',
       viewAnswers: 'View answers citing this',
       gapsCta: 'See outreach actions',
@@ -822,6 +829,35 @@ export const copy = {
       showPages: 'Show cited pages',
       hidePages: 'Hide cited pages',
       pageCount: { one: 'Cited once', other: 'Cited {count} times' },
+      page: {
+        namesYou: 'Names you',
+        missesYou: 'Doesn’t name you',
+        names: 'Names {names}',
+        updated: 'Updated {date}',
+        partial: 'Partly readable',
+        blocked: 'Site blocks reading',
+        gone: 'Page is gone',
+        error: 'Couldn’t be read',
+        types: {
+          list: 'List',
+          comparison: 'Comparison',
+          review_profile: 'Review profile',
+          forum: 'Forum',
+          video: 'Video',
+          article: 'Article',
+          product: 'Product page',
+          home: 'Homepage',
+          other: 'Page',
+        },
+      },
+      reading: {
+        status: 'Read {read} of the {total} most-cited pages to see who they name.',
+        unreadable: { one: '1 couldn’t be read.', other: '{count} couldn’t be read.' },
+        running: 'Reading cited pages…',
+        cta: 'Read pages again',
+        upToDate: 'Cited pages were read within the last hour',
+        failed: 'Couldn’t start reading pages',
+      },
     },
 
     responses: {
@@ -868,6 +904,8 @@ export const copy = {
         answer: 'Answer',
         mentions: 'Brands named',
         citations: 'Sources cited',
+        foundOnly: 'Found, not cited',
+        foundOnlyHint: 'The engine found this page while searching, but the answer doesn’t credit it. It isn’t counted as a citation.',
         noCitations: 'This answer didn’t cite any sources.',
         model: 'Model',
         analysis: 'Brands and sentiment',
@@ -930,6 +968,9 @@ export const copy = {
         winnerVisibility: 'Their visibility',
         brandVisibility: 'Your visibility',
       },
+      lostSources: 'Sources behind it',
+      lostSourceMissesYou: 'doesn’t name you',
+      lostSourceNamesYou: 'names you',
       lostEmpty: 'No lost prompts in this period. Answers shift week to week, so keep checking.',
       ctaActions: 'See recommended actions',
       viewAnswers: 'View answers',
@@ -1018,6 +1059,12 @@ export const copy = {
         inconclusive: 'Too few answers since then, or a change inside the margin of error. Check again after more checks.',
         noBaseline: 'Marked done {date}. No answers from the two weeks before to compare with.',
         caveat: 'Other changes in the same weeks also move this number.',
+        citedSite: 'Answers citing your site: {before} before, {after} since.',
+        citedPage: 'Answers citing this page: {before} before, {after} since.',
+        citedInconclusive: 'Too small a change to tell yet.',
+        pageNamesYou: 'The page names you now.',
+        pageStillMissing: 'The page still doesn’t name you.',
+        pageNotReadYet: 'The page hasn’t been read again yet.',
       },
       draftsBody: 'Everything the agent has drafted. Approve a draft, then copy or download it and ship it yourself.',
       draftsWrittenBy: 'Written by',
@@ -2004,9 +2051,20 @@ export const copy = {
       engines: 'By engine',
       drivers: 'Why competitors win',
       lostPrompts: 'Prompts you lost',
+      pages: 'Pages AI cites most',
       actions: 'Top actions this week',
       crawlers: 'AI crawlers',
       methodology: 'How this was measured',
+    },
+    pages: {
+      note: 'Outside your own site. Who each page names comes from reading the page itself.',
+      page: 'Page',
+      answers: 'Answers citing it',
+      names: 'Names',
+      you: 'You',
+      notYou: 'Not you',
+      unread: 'Couldn’t be read',
+      nobody: 'No tracked brand',
     },
     emptyHighlights: 'No clear wins this period.',
     emptyRisks: 'No new risks this period.',
@@ -2221,6 +2279,65 @@ export const copy = {
       copyright: '© {year} Analitik İşler',
     },
   },
+  // ------------------------------------------------------------------ small shared words
+  misc: {
+    loading: 'Loading',
+    breadcrumb: 'Breadcrumb',
+    dismiss: 'Dismiss',
+    filters: 'Filters',
+    copyCode: 'Copy code',
+    copied: 'Copied to clipboard',
+    pagination: 'Pagination',
+    checkProgress: 'Check progress',
+    mainNav: 'Main',
+    gapToLeader: 'Gap to leader',
+    metric: 'Metric',
+    source: 'Source {n}: {domain}',
+    noPrevious: 'No data for the previous period',
+    about: 'About {term}',
+    aboutMetric: 'About this metric',
+    removeItem: 'Remove {name}',
+    tryAgain: 'Try again in a moment.',
+    trendOf: 'Trend of {names}',
+    stackedTrendOf: 'Stacked trend of {names}',
+    nothingYet: 'Nothing to show yet',
+    showAll: 'Show all {count}',
+    noData: 'No data in this period',
+    total: 'Total {value}',
+    theEngine: 'The engine',
+    engineInText: 'the engine',
+    you: 'You',
+    other: 'Other',
+    domain: 'Domain',
+    vsLeader: 'vs. the leading competitor on each driver',
+    smoothed: '{days}-day avg',
+    rankOf: 'of {total}',
+    leadsBy: '{name} leads by',
+    versus: '{a} vs {b}',
+    withCompetitors: '{title}: {name} and competitors',
+    trend: '{metric} trend',
+    home: 'ai visibility projects',
+    answers: { one: '1 answer', other: '{count} answers' },
+    prompts: { one: '1 prompt', other: '{count} prompts' },
+    change: { noise: 'within the margin of error', good: 'improved', bad: 'worse', none: 'no previous data', same: 'no change' },
+    llmsSample: { product: 'Product', pricing: 'Pricing', pricingNote: 'Plans and prices', docs: 'Docs', docsNote: 'Setup guides' },
+    unexpectedError: 'Unexpected error',
+    serverSlow: 'The server took longer than {seconds}s to answer. Try again.',
+    serverFailed: "The server couldn't finish that request (HTTP {status}). Try again.",
+    hero: {
+      aria: 'Example AI answer that recommends {brand} first',
+      brand: 'Your brand',
+      lead: 'For a team that size, three tools come up again and again:',
+      first: ' is the most recommended: quick setup and pricing that grows with the team.',
+      second: ' has deep reporting, with a steeper learning curve.',
+      third: ' is flexible, but key features sit on higher tiers.',
+      sources: 'Sources',
+      visibility: 'Visibility',
+      delta: '+6 pts',
+    },
+  },
 } as const;
 
-export type Copy = typeof copy;
+export type Copy = typeof en;
+/** The interface text in the reader's language. */
+export const copy: Copy = lang === 'tr' ? (overlay(en, tr) as Copy) : en;

@@ -293,6 +293,8 @@ export interface Citation {
   position: number;
   sourceType: SourceType;
   competitorId: string | null;
+  /** Found by the engine's search but not credited in the answer; not counted as a citation. */
+  retrieved: boolean;
 }
 export interface AiResponse {
   id: string;
@@ -407,6 +409,26 @@ export interface PromptStat {
 }
 
 /** GET /api/projects/:id/sources */
+/** What a cited page turned out to be. */
+export type CitedPageType = 'list' | 'comparison' | 'review_profile' | 'forum' | 'video' | 'article' | 'product' | 'home' | 'other';
+/** 'partial' = only some of its text was readable, so a missing name proves nothing; 'blocked' = the site refuses automated reads. */
+export type CitedPageStatus = 'read' | 'partial' | 'blocked' | 'gone' | 'error';
+export interface CitedPageEntity {
+  key: string;                          // 'brand' or competitor id
+  name: string;
+  count: number;                        // times named in the page's text
+  linked: boolean;                      // links to the entity's site
+}
+export interface CitedPage {
+  status: CitedPageStatus;
+  title: string;
+  pageType: CitedPageType;
+  wordCount: number;
+  updatedOn: string | null;             // 'YYYY-MM-DD' stated by the page
+  entities: CitedPageEntity[];
+  readAt: string;
+}
+
 export interface SourceStat {
   domain: string;
   sourceType: SourceType;
@@ -417,12 +439,16 @@ export interface SourceStat {
   prompts: number;                      // distinct prompts citing it
   engines: EngineId[];
   brandMentionedRate: number;           // in responses citing this domain, how often brand appears
-  sampleUrls: { url: string; title: string; count: number }[];
+  sampleUrls: { url: string; title: string; count: number; page?: CitedPage }[];
 }
 export interface SourcesView {
   sources: SourceStat[];
   byType: { own: number; competitor: number; third_party: number };
   totalCitations: number;
+  /** Pages engines found while searching but didn't credit; in none of the counts above. */
+  retrievedOnly: number;
+  /** Reading of the most-cited pages of live answers; `total` is 0 when there are none (simulated answers). */
+  pageReading: { running: boolean; total: number; read: number; unreadable: number };
 }
 
 // ---------- Diagnose (driver scores, like 3rd) ----------
@@ -438,12 +464,26 @@ export interface DriverScore {
   evidence: string[];            // bullet points with concrete numbers
 }
 /** GET /api/projects/:id/diagnose */
+export interface LostPromptSource {
+  url: string;
+  title: string;
+  domain: string;
+  sourceType: SourceType;
+  answers: number;
+  /** Whether the page itself names the brand / the winner; null = not known. */
+  namesBrand: boolean | null;
+  namesWinner: boolean | null;
+}
 export interface Diagnosis {
   overall: number;
   drivers: DriverScore[];
   byEngine: { engine: EngineId; drivers: Record<DriverId, number> }[];
   /** Prompts where a competitor is visible and the brand is not. */
-  lostPrompts: { promptId: string; text: string; winner: string; winnerId?: string; winnerVisibility: number; brandVisibility: number }[];
+  lostPrompts: {
+    promptId: string; text: string; winner: string; winnerId?: string; winnerVisibility: number; brandVisibility: number;
+    /** Pages cited most in this prompt's answers that name the winner and not the brand. */
+    sources: LostPromptSource[];
+  }[];
 }
 
 // ---------- Plan / Act ----------
@@ -467,6 +507,13 @@ export interface RecommendationOutcome {
   answersAfter: number;
   /** True when there are too few answers since, or the change is inside the margin of error. */
   inconclusive: boolean;
+  /**
+   * Share (0..1) of the same answers that cite the brand's site, or with `scope: 'page'` the page the action was about.
+   * Absent for actions citations don't measure, and when how citations are counted changed in between.
+   */
+  citations?: { scope: 'site' | 'page'; before: number; after: number; inconclusive: boolean };
+  /** For a page on someone else's site: does it name the brand now? null until it was read again after `doneAt`. */
+  pageNamesBrand?: boolean | null;
 }
 
 export interface Recommendation {
@@ -482,6 +529,8 @@ export interface Recommendation {
   evidence: string[];
   relatedPromptIds: string[];
   draft?: { kind: DraftKind; params: Record<string, string> }; // "Generate with agent" button
+  /** The one page the action is about: on the brand's own site, or one that should name the brand. */
+  page?: { url: string; own: boolean };
   /** Only on recommendations marked done. */
   outcome?: RecommendationOutcome;
 }
@@ -669,6 +718,17 @@ export interface IntegrationInfo {
 // ---------- Reports ----------
 
 /** GET /api/projects/:id/report?days=7 */
+/** A page AI answers cite, and who it names. */
+export interface ReportPage {
+  url: string;
+  title: string;
+  domain: string;
+  competitorId: string | null;   // set for a page on a competitor's site
+  answers: number;               // answers citing it in the report's period
+  namesBrand: boolean | null;    // null = not read, or not readable
+  rivals: string[];              // competitors it names, most often first
+}
+
 export interface Report {
   project: Pick<Project, 'id' | 'name' | 'domain'>;
   generatedAt: string;
@@ -679,6 +739,8 @@ export interface Report {
   overview: Overview;
   diagnosis: Diagnosis;
   topRecommendations: Recommendation[];
+  /** Most-cited pages outside the brand's site; empty until pages have been read. */
+  pages: ReportPage[];
   crawlers: Pick<CrawlerOverview, 'totals' | 'byOperator'> | null;
 }
 

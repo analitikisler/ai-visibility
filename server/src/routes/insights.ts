@@ -6,6 +6,7 @@ import { computeDiagnosis, getDiagnosis } from '../services/diagnose.ts';
 import { listRecommendations, setRecommendationStatus } from '../services/recommendations.ts';
 import { createDraft, deleteDraft, DraftError, listDrafts, updateDraft } from '../services/drafts.ts';
 import { buildReport, EXPORT_KINDS, exportCsv, type ExportKind } from '../services/report.ts';
+import { withLang } from '../lib/lang.ts';
 
 const app = new Hono();
 
@@ -73,7 +74,8 @@ app.post('/projects/:id/drafts', async (c) => {
   const body = DraftRequestSchema.safeParse(await jsonBody(c));
   if (!body.success) return invalid(c, body.error);
   try {
-    return c.json(await createDraft(project, body.data));
+    // Drafts are written in the project's language (or from English templates), whatever the interface's.
+    return c.json(await withLang('en', () => createDraft(project, body.data)));
   } catch (err) {
     if (err instanceof DraftError) return c.json({ error: err.message }, 400);
     throw err;

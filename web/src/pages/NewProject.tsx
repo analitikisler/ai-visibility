@@ -31,6 +31,7 @@ import { copy, fmt, plural } from '@/content/copy';
 import { api, errorMessage, qk, useCreateProject, useEngines, useSuggestProject } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { ENGINE_IDS } from '@/lib/engines';
+import { lower } from '@/lib/lang';
 
 const O = copy.pages.onboarding;
 const F = O.fields;
@@ -551,7 +552,7 @@ export default function NewProjectPage() {
           <p className="font-mono text-xs text-muted-foreground tnum" aria-live="polite">
             <span className="text-text">{plural(filledPrompts.length, E.total)}</span>
             {tierCounts.map((t) => (
-              <span key={t.tier}> · {fmt(E.tierCount, { count: t.count, tier: copy.labels.tier[t.tier].toLowerCase() })}</span>
+              <span key={t.tier}> · {fmt(E.tierCount, { count: t.count, tier: lower(copy.labels.tier[t.tier]) })}</span>
             ))}
           </p>
         ) : undefined

@@ -47,15 +47,22 @@ Every feature works end-to-end in **simulated mode** and switches to **live mode
 | `web/src/components/art/**`, `web/public/**` | Logo, favicon, OG image, theme-aware SVG illustrations |
 | `web/**` | The React app |
 
+## Interface language (English and Turkish)
+- Web: `web/src/content/copy.ts` holds the English text (`en`) and `web/src/content/tr/*` the Turkish, laid over it by `overlay()`. New text goes in both; `server/test/copy.test.ts` fails on a missing translation, a lost placeholder or wrong punctuation. The language is fixed at page load (`web/src/lib/lang.ts`): the reader's saved choice, else the browser's language, else English. Switching reloads the page. Numbers and dates follow it through `lib/format.ts`.
+- Server: the web app sends `X-Lang`; text written for a request uses `L(en, tr)` from `server/src/lib/lang.ts`. Work outside a request uses English unless wrapped in `withLang()`; notifications use the project's language.
+- Stored text: events and errors are stored in English and translated when shown (`lib/phrases-tr.ts`), so a new event or error text needs a pattern there. Audits store their checks in both languages; audits made before this have English only. Actions saved as done keep the language they were saved in.
+- Not translated: agents' ids, code snippets, engine answers, and drafts written from a template without an API key (always English). Drafts written by a model follow `project.language`.
+
 ## Module interfaces
 - `server/src/lib/llm.ts` → `hasLlm()`, `llmComplete({system,prompt,json,maxTokens,engine}) → Promise<LlmResult|null>` (null ⇒ caller falls back to templates).
 - `server/src/services/scheduler.ts` → `startScheduler()`.
 - `server/src/analysis/refine.ts` → `refineResponse(project, responseId)`: when `analysisMode` is `'model'` and an engine is live, asks the analysis engine whether each name-matched entity in a live answer really is that company and how the answer speaks about it, then removes false matches, re-ranks positions and replaces sentiment (`responses.analysis` = `'model'`). Runs after each answer is stored, before its job counts as done. Any failure keeps the rule-based result; re-analysis after tracked names change goes back to rules.
 - `server/src/services/notify.ts` → `notify(kind, { project?, title, text, data?, once?, cooldown? })` queues a JSON POST to the workspace webhook (returns at once; never throws; public addresses only via `lib/safe-fetch.ts`). `notifyAfterRun(runId)` reports a failed check or a real visibility drop; the budget gate and crawler ingestion call `notify` for `budget_reached` and `new_agent`.
+- `server/src/services/source-pages.ts` → after each completed check (and on request) reads up to 60 of the pages **live** answers cited most in the last 30 days and stores in `cited_pages` what each says: page type, date, word count, and which tracked entities it names (`analysis/source-page.ts`, no model call). Simulated answers cite made-up URLs, so those are never requested. Honors robots.txt (`AIVisibilityAudit`), one request at a time per site, public addresses only; pages are re-read after 14 days, failed ones after 3, and all of them when the brand or competitors change (`readPagesAfterChange`, a few seconds after the last edit). `pageNames(page, key)` is null unless the whole page was readable, so a missing name is only claimed when it was checked. `SOURCE_PAGES=off` disables it.
 - `server/src/services/events.ts` → `recordEvent(projectId, kind, title)`, `listEvents(projectId, days)`. Call `recordEvent` wherever something changes that a score should be read against: a draft published, a recommendation done, an own-site audit score change, competitors or prompts added or removed, engines or market changed.
 - `server/src/crawlers/seed.ts` → `seedCrawlerData(projectId, opts?: { days?: number; siteDomain?: string })` — called by the demo seed.
 - `server/src/data/ai-agents.ts` → `AI_AGENTS: AiAgent[]`, `matchAgent(userAgent) → AiAgent | null`. `server/src/data/ai-referrers.ts` → `AI_REFERRERS: AiReferrer[]`, `matchReferrer(referrer, url?) → AiReferrer | null`.
-- `server/src/data/sources.ts` → `sourceDomainsFor(industry) → { domain, title, weight }[]` (plausible 3rd-party domains cited by AI for an industry: review sites, publications, forums), used by the simulator.
+- `server/src/data/sources.ts` → `sourceDomainsFor(industry, { market, language }?) → { domain, title, weight }[]` (plausible 3rd-party domains cited by AI for an industry: review sites, publications, forums), used by the simulator and as authority weights in diagnose. Projects in Turkey (or in Turkish without a country) get `sources-tr.ts` on top, and industries may be typed in Turkish.
 - `server/src/services/projects.ts` → `getProject(id)`, `listProjects()`, `listCompetitors(projectId)`.
 - `server/src/services/monitor.ts` → `getOverview(projectId, {days, engine?, tier?})`, `getPromptStats(...)`, `getSources(...)` — also used by diagnose and the report.
 - `server/src/data/prompt-templates.ts` → `promptTemplatesFor({ brand, industry, description?, competitors, market? }) → PromptInput[]` (20–30 realistic buyer prompts with topic/tier/intent), used for heuristic suggestions and the demo seed.
@@ -74,13 +81,13 @@ Common aggregate query params: `days` (default 30), `engine` (optional EngineId)
 - `GET|POST /projects/:id/competitors` · `PUT|DELETE /competitors/:cid`
 - `GET /projects/:id/prompts` → Prompt[] · `POST /projects/:id/prompts` (PromptInput | PromptInput[]) → Prompt[] · `PUT|DELETE /prompts/:pid`
 - `POST /projects/:id/runs` ({engines?, promptIds?, mode?: 'realtime'|'batch', force?: boolean}) → Run (async; poll). `mode: 'batch'` submits provider batch APIs (~50% cheaper, results within hours); `force` skips same-day reuse · `GET /projects/:id/runs` → Run[] · `GET /runs/:rid` → Run
-- `GET /projects/:id/overview` → Overview (incl. `events`: what changed in the project during the period) · `GET /projects/:id/prompt-stats` → PromptStat[] · `GET /projects/:id/sources` → SourcesView
+- `GET /projects/:id/overview` → Overview (incl. `events`: what changed in the project during the period) · `GET /projects/:id/prompt-stats` → PromptStat[] · `GET /projects/:id/sources` → SourcesView (`sampleUrls[].page`: what the page says) · `POST /projects/:id/source-pages/read` → {queued} (async; poll `pageReading` in SourcesView)
 - `GET /projects/:id/responses?promptId&engine&runId&mentioned=0|1&failed=0|1&days&tier&q&citedDomain&limit&offset` → Paged<AiResponse> · `GET /responses/:rid` → AiResponse
 - `POST /demo/seed` → Project (creates a demo project with 60 days of history, five competitors, ~24 prompts, and calls seedCrawlerData)
 
 **Insights, crawlers and reports**
 - `GET /projects/:id/diagnose` → Diagnosis
-- `GET /projects/:id/recommendations` → Recommendation[] (a done one carries `outcome`: brand visibility on its prompts over the 14 days before and since; it stays listed after its rule stops firing) · `PUT /projects/:id/recommendations/:key` ({status}) → Recommendation
+- `GET /projects/:id/recommendations` → Recommendation[] (a done one carries `outcome`: brand visibility on its prompts over the 14 days before and since; it stays listed after its rule stops firing; actions about one page have a key per page, so finishing one brings up the next; `outcome.citations` compares citations of the page or site, `outcome.pageNamesBrand` says whether the page names the brand since) · `PUT /projects/:id/recommendations/:key` ({status}) → Recommendation
 - `GET /projects/:id/drafts` → Draft[] · `POST /projects/:id/drafts` (DraftRequest) → Draft · `PUT|DELETE /drafts/:did`
 - `POST /projects/:id/audit` ({url?}) → AuditResult · `GET /projects/:id/audits/latest` → AuditResult | null · `GET /projects/:id/audits` → AuditResult[]
 - `GET /projects/:id/crawlers/overview` → CrawlerOverview · `GET /projects/:id/crawlers/events?limit&offset&agent&category&operator&path&days&verification` → Paged<BotEvent>
@@ -100,6 +107,7 @@ Common aggregate query params: `days` (default 30), `engine` (optional EngineId)
 ## Metric definitions
 - **Visibility** (entity) = responses mentioning entity ÷ responses (in filter). **Visibility score** = brand visibility × 100.
 - **Share of voice** = entity mention rows ÷ all tracked-entity mention rows.
+- **Citation** = a page the answer credits: an annotation, an inline marker or a link. Pages an engine only found while searching are stored with `citations.retrieved = 1`, shown on the answer as "Found, not cited", and left out of every count, score and action. A page keeps the address it was first stored with in a project (`citations.page_key` ignores www., trailing slash and tracking parameters). `services/citation-rule.ts` upgrades older citations once at startup; citation comparisons that span that day are left out (`citationsComparable`).
 - **Position** = 1-based order of first appearance among tracked entities in a response; avg over responses where mentioned.
 - **Sentiment** −1..1 per mention; KPI maps to 0..100 via `(s+1)*50`.
 - **Delta** = value(current period) − value(previous equal-length period); null when previous has no data.

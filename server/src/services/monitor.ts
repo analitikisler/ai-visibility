@@ -3,12 +3,14 @@
 import type { SQLInputValue } from 'node:sqlite';
 import { all, daysAgo, get } from '../db/index.ts';
 import type {
-  AiResponse, Citation, EngineId, EngineMode, EngineStat, EntityStat, Kpi, Mention, Overview, Paged, Project, PromptStat,
+  AiResponse, Citation, CitedPage, EngineId, EngineMode, EngineStat, EntityStat, Kpi, Mention, Overview, Paged, Project, PromptStat,
   PromptTier, SentimentLabel, SeriesPoint, SourcesView, SourceStat, SourceType,
 } from '../../../shared/types.ts';
 import { engineDef, engineMode } from '../engines/catalog.ts';
+import { citationsComparable } from './citation-rule.ts';
 import { nameMatcher } from './diagnose.ts';
 import { listEvents } from './events.ts';
+import { citedPages, pageReadingState } from './source-pages.ts';
 import { marginPoints } from './stats.ts';
 import { BRAND_COLOR, getProject, listPrompts } from './projects.ts';
 import { latestRun } from './runs.ts';
@@ -74,7 +76,7 @@ function periodStats(projectId: string, w: Window, f: AggFilter): PeriodStats {
   const rows = all<{ t: string; cid: string | null; rows: number; pos: number | null; sent: number | null }>(
     `SELECT m.entity_type t, m.competitor_id cid, COUNT(*) rows, AVG(m.position) pos, AVG(m.sentiment) sent
      FROM mentions m WHERE ${sm.sql} GROUP BY m.entity_type, m.competitor_id`, sm.params);
-  const own = get<{ n: number }>(`SELECT COUNT(*) n FROM citations c WHERE ${sc.sql} AND c.source_type = 'own'`, sc.params);
+  const own = get<{ n: number }>(`SELECT COUNT(*) n FROM citations c WHERE ${sc.sql} AND c.source_type = 'own' AND c.retrieved = 0`, sc.params);
   const entities = new Map(rows.map((x) => [entityKey(x.t, x.cid), { rows: x.rows, pos: x.pos, sent: x.sent }]));
   return {
     responses: totals?.n ?? 0, brandResponses: totals?.b ?? 0, entities,
@@ -89,7 +91,7 @@ function kpi(cur: number, prev: number | null): Kpi {
 /** Ratio → 0..100 score with 2 decimals, rounded exactly like the leaderboard's 4-decimal ratios (no double rounding). */
 const score100 = (x: number) => Math.round(x * 10000) / 100;
 
-function brandKpis(cur: PeriodStats, prev: PeriodStats): Overview['kpis'] {
+function brandKpis(cur: PeriodStats, prev: PeriodStats, prevFrom: string): Overview['kpis'] {
   const hasPrev = prev.responses > 0;
   const vis = (p: PeriodStats) => score100(ratio(p.brandResponses, p.responses));
   const sov = (p: PeriodStats) => score100(ratio(p.entities.get('brand')?.rows ?? 0, p.totalRows));
@@ -114,7 +116,7 @@ function brandKpis(cur: PeriodStats, prev: PeriodStats): Overview['kpis'] {
     // No brand mentions → no sentiment to report (never a fabricated neutral 50).
     sentiment: curSent === null ? { value: null, delta: null } : kpi(curSent, prevSent),
     mentions: kpi(cur.entities.get('brand')?.rows ?? 0, hasPrev ? (prev.entities.get('brand')?.rows ?? 0) : null),
-    citations: kpi(cur.ownCitations, hasPrev ? prev.ownCitations : null),
+    citations: kpi(cur.ownCitations, hasPrev && citationsComparable(prevFrom) ? prev.ownCitations : null),
   };
 }
 
@@ -236,7 +238,7 @@ export function getOverview(projectId: string, f: AggFilter): Overview {
   const runCount = get<{ n: number }>("SELECT COUNT(*) n FROM runs WHERE project_id = ? AND status = 'completed' AND day BETWEEN ? AND ?", [projectId, cur.from, cur.to]);
   return {
     range: { from: cur.from, to: cur.to, days: f.days },
-    kpis: brandKpis(curStats, prevStats),
+    kpis: brandKpis(curStats, prevStats, prev.from),
     visibilityTrend: t.visibility,
     sovTrend: t.sov,
     leaderboard: leaderboard(project, curStats),
@@ -306,9 +308,11 @@ export function getPromptStats(projectId: string, f: AggFilter): PromptStat[] {
 // ---------------------------------------------------------------- sources
 
 export function getSources(projectId: string, f: AggFilter): SourcesView {
+  const project = getProject(projectId);
+  const pages = project ? citedPages(project) : new Map<string, CitedPage>();
   const { cur } = windows(f.days);
   const s = scope(projectId, cur, f, 'c');
-  const from = `FROM citations c WHERE ${s.sql}`;
+  const from = `FROM citations c WHERE ${s.sql} AND c.retrieved = 0`;
   const domains = all<{ domain: string; st: SourceType; cid: string | null; n: number; resp: number; prompts: number; engines: string }>(
     `SELECT c.domain, MAX(c.source_type) st, MAX(c.competitor_id) cid, COUNT(*) n, COUNT(DISTINCT c.response_id) resp,
        COUNT(DISTINCT c.prompt_id) prompts, GROUP_CONCAT(DISTINCT c.engine) engines
@@ -317,11 +321,11 @@ export function getSources(projectId: string, f: AggFilter): SourcesView {
   const brandRate = new Map(all<{ domain: string; rate: number }>(
     `SELECT d.domain, AVG(r.brand_mentioned) rate FROM (SELECT DISTINCT c.domain, c.response_id ${from}) d
      CROSS JOIN responses r ON r.id = d.response_id GROUP BY d.domain`, s.params).map((x) => [x.domain, x.rate]));
-  const urls = new Map<string, { url: string; title: string; count: number }[]>();
+  const urls = new Map<string, SourceStat['sampleUrls']>();
   for (const u of all<{ domain: string; url: string; title: string; n: number }>(
     `SELECT c.domain, c.url, MAX(c.title) title, COUNT(*) n ${from} GROUP BY c.domain, c.url ORDER BY n DESC`, s.params)) {
     const list = urls.get(u.domain) ?? [];
-    if (list.length < 3) list.push({ url: u.url, title: u.title, count: u.n });
+    if (list.length < 3) list.push({ url: u.url, title: u.title, count: u.n, page: pages.get(u.url) });
     urls.set(u.domain, list);
   }
   const byType = { own: 0, competitor: 0, third_party: 0 };
@@ -334,7 +338,8 @@ export function getSources(projectId: string, f: AggFilter): SourcesView {
     prompts: d.prompts, engines: (d.engines ?? '').split(',').filter(Boolean) as EngineId[], brandMentionedRate: r4(brandRate.get(d.domain) ?? 0),
     sampleUrls: urls.get(d.domain) ?? [],
   }));
-  return { sources, byType, totalCitations: total };
+  const retrieved = get<{ n: number }>(`SELECT COUNT(DISTINCT c.url) n FROM citations c WHERE ${s.sql} AND c.retrieved = 1`, s.params)?.n ?? 0;
+  return { sources, byType, totalCitations: total, retrievedOnly: retrieved, pageReading: project ? pageReadingState(project) : { running: false, total: 0, read: 0, unreadable: 0 } };
 }
 
 // ---------------------------------------------------------------- responses
@@ -355,7 +360,7 @@ function hydrate(rows: ResponseRow[]): AiResponse[] {
   const mentions = all<{ response_id: string; entity_type: Mention['entityType']; competitor_id: string | null; entity_name: string; position: number;
     count: number; sentiment: number; sentiment_label: SentimentLabel; context: string }>(
     `SELECT * FROM mentions WHERE project_id = ? AND response_id IN (${marks}) ORDER BY position`, params);
-  const citations = all<{ response_id: string; url: string; domain: string; title: string; position: number; source_type: SourceType; competitor_id: string | null }>(
+  const citations = all<{ response_id: string; url: string; domain: string; title: string; position: number; source_type: SourceType; competitor_id: string | null; retrieved: number }>(
     `SELECT * FROM citations WHERE project_id = ? AND response_id IN (${marks}) ORDER BY position`, params);
   return rows.map((r) => ({
     id: r.id, runId: r.run_id, promptId: r.prompt_id, promptText: r.prompt_text ?? '', engine: r.engine, model: r.model, mode: r.mode, text: r.text,
@@ -365,7 +370,7 @@ function hydrate(rows: ResponseRow[]): AiResponse[] {
       sentiment: m.sentiment, sentimentLabel: m.sentiment_label, context: m.context,
     })),
     citations: citations.filter((c) => c.response_id === r.id).map((c): Citation => ({
-      url: c.url, domain: c.domain, title: c.title, position: c.position, sourceType: c.source_type, competitorId: c.competitor_id,
+      url: c.url, domain: c.domain, title: c.title, position: c.position, sourceType: c.source_type, competitorId: c.competitor_id, retrieved: c.retrieved === 1,
     })),
     latencyMs: r.latency_ms, error: r.error, createdAt: r.created_at, analysis: r.analysis === 'model' ? 'model' : 'rules',
     usage: r.cost_usd === null ? null : {
@@ -401,7 +406,7 @@ export function listResponses(projectId: string, q: ResponseQuery): Paged<AiResp
   else if (q.failed === false || q.mentioned !== undefined) parts.push('r.error IS NULL');
   add('r.day >= ?', q.days === undefined ? undefined : daysAgo(q.days - 1));
   add('p.tier = ?', q.tier);
-  add('EXISTS (SELECT 1 FROM citations c WHERE c.response_id = r.id AND c.domain = ?)', q.citedDomain);
+  add('EXISTS (SELECT 1 FROM citations c WHERE c.response_id = r.id AND c.domain = ? AND c.retrieved = 0)', q.citedDomain);
   add("(r.text LIKE '%' || ? || '%' OR p.text LIKE '%' || ? || '%')", q.q);
   if (q.q !== undefined) params.push(q.q);
   const where = parts.join(' AND ');

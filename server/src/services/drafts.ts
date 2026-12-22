@@ -6,7 +6,9 @@ import { agentCatalog } from '../crawlers/catalog.ts';
 import { importantPages, isPagePath } from '../crawlers/overview.ts';
 import { ensureAudit } from '../audit/index.ts';
 import { parseRobots } from '../audit/robots.ts';
+import { onSite, REVIEW_SITES } from '../analysis/source-page.ts';
 import { sourceDomainsFor } from '../data/sources.ts';
+import { pageNames } from './source-pages.ts';
 import { languageName } from '../engines/shared.ts';
 import type { AuditResult, Competitor, Draft, DraftKind, DraftRequest, Project } from '../../../shared/types.ts';
 import { computeDiagnosis, ENGINE_NAMES, entityStats, negativeThemes, pct, type DiagnosisContext, type MentionRow, type PromptRow } from './diagnose.ts';
@@ -431,6 +433,28 @@ function faqPage(ctx: Ctx, params: Params): Built {
   return { title: `${ctx.B} FAQ page`, body: body + '\n', meta: { url: `${ctx.origin}/faq`, promptIds: howTo.slice(0, 8), questions: entries.length } };
 }
 
+/** Pages cited in a set of responses, except the brand's own, as brief lines: what a new page has to beat. */
+function pagesToBeat(ctx: Ctx, responseIds: Set<string>, n = 5): string[] {
+  const { data } = ctx.diag;
+  const byUrl = new Map<string, { title: string; count: number }>();
+  for (const rid of responseIds) {
+    for (const c of data.citations.get(rid) ?? []) {
+      if (c.sourceType === 'own') continue;
+      byUrl.set(c.url, { title: c.title, count: (byUrl.get(c.url)?.count ?? 0) + 1 });
+    }
+  }
+  return [...byUrl.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, n).map(([url, u]) => {
+    const page = data.pages.get(url);
+    const names = page?.entities.filter((e) => e.count > 0).map((e) => e.name) ?? [];
+    return [
+      `- [${(page?.title || u.title || url).replace(/[[\]]/g, '')}](${url}) — cited ${u.count}×`,
+      ...(page?.wordCount ? [`${page.wordCount.toLocaleString('en-US')} words`] : []),
+      ...(page?.updatedOn ? [`updated ${page.updatedOn}`] : []),
+      ...(names.length ? [`names ${names.join(', ')}`] : []),
+    ].join('; ');
+  });
+}
+
 function contentBrief(ctx: Ctx, params: Params): Built {
   const B = ctx.B;
   const byTopic = new Map<string, string[]>();
@@ -455,6 +479,7 @@ function contentBrief(ctx: Ctx, params: Params): Built {
   const leader = leaders[0];
   const topicResp = new Set(ctx.diag.data.responses.filter((r) => ids.includes(r.promptId)).map((r) => r.id));
   const sources = topSources(ctx, topicResp, 6);
+  const beat = pagesToBeat(ctx, topicResp);
   const pitchable = sources.filter((x) => !/wikipedia\.org|wikidata\.org/.test(x.domain));
   const firstPrompt = ctx.diag.data.prompts.get(ids[0] ?? '')?.text ?? topic;
   const leaderEnt = leader ? ctx.diag.competitors.find((c) => c.stats.entity.key === leader.key) : undefined;
@@ -478,6 +503,7 @@ function contentBrief(ctx: Ctx, params: Params): Built {
     '',
     '## What AI answers rely on today',
     ...(sources.length ? sources.map((s) => `- ${s.domain} — cited ${s.count}×`) : ['- No citations collected for this topic yet.']),
+    ...(beat.length ? ['', '### Pages to beat', ...beat] : []),
     ...(leaderSays ? ['', `What answers say about ${leader!.name}: "${clip(leaderSays, 220)}"`] : []),
     ...(weakEngines.length > 1 ? ['', `Weakest engine for this topic: ${ENGINE_NAMES[weakEngines[0]!.e]} (${pct(weakEngines[0]!.v)} visibility).`] : []),
     '',
@@ -512,7 +538,7 @@ function outreachEmail(ctx: Ctx, params: Params): Built {
   const fallback = topSources(ctx, undefined, 1)[0]?.domain;
   const domain = (params.domain || fallback || '').toLowerCase().replace(/^www\./, '');
   if (!domain) throw new DraftError('No source domain given and no citations collected yet.');
-  const siteName = sourceDomainsFor(ctx.project.industry).find((s) => s.domain === domain)?.title ?? titleCase(domain.split('.')[0] ?? domain);
+  const siteName = sourceDomainsFor(ctx.project.industry, ctx.project).find((s) => s.domain === domain)?.title ?? titleCase(domain.split('.')[0] ?? domain);
   const respIds = new Set<string>();
   const urls = new Map<string, { title: string; n: number }>();
   for (const r of data.responses) {
@@ -536,15 +562,19 @@ function outreachEmail(ctx: Ctx, params: Params): Built {
   }
   const prompts = [...promptCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([pid]) => data.prompts.get(pid)?.text ?? '').filter(Boolean);
   const comps = [...compCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => data.entities.find((e) => e.key === k)?.name).filter((x): x is string => !!x);
-  const topUrl = [...urls.entries()].sort((a, b) => b[1].n - a[1].n)[0];
+  // The page the recommendation is about, else the domain's most-cited one.
+  const topUrl = [...urls.entries()].sort((a, b) => Number(b[0] === params.url) - Number(a[0] === params.url) || b[1].n - a[1].n)[0];
+  const page = topUrl ? data.pages.get(topUrl[0]) : undefined;
+  const listed = pageNames(page, 'brand');
+  const onPage = page?.entities.filter((e) => e.key !== 'brand' && e.count > 0).map((e) => e.name) ?? [];
   const topic = (ctx.project.industry || data.prompts.get([...promptCounts.keys()][0] ?? '')?.topic || 'your category').toLowerCase();
   const brandRate = respIds.size ? brandIn / respIds.size : 0;
   const compRate = respIds.size && comps.length ? Math.max(...[...compCounts.values()]) / respIds.size : 0;
   const presence = !comps.length ? '' : brandRate < 0.15
     ? ` Those answers feature ${comps.join(' and ')}, but rarely ${B}.`
     : compRate > brandRate ? ` Those answers mention ${comps.join(' and ')} more often than ${B} (${pct(compRate)} vs ${pct(brandRate)}).` : '';
-  const review = /g2\.com|capterra|trustpilot|getapp|softwareadvice|trustradius|gartner|producthunt/.test(domain);
-  const cited = topUrl ? `${siteName} — most often "${clip(topUrl[1].title || topUrl[0], 90)}" (${topUrl[0]}) —` : siteName;
+  const review = onSite(domain, REVIEW_SITES);
+  const cited = topUrl ? `${siteName} — most often "${clip(page?.title || topUrl[1].title || topUrl[0], 90)}" (${topUrl[0]}) —` : siteName;
   const asked = prompts.length ? prompts.map((p) => `"${clip(p, 90)}"`).join(' and ') : `questions about ${topic.toLowerCase()}`;
 
   const body = review
@@ -577,7 +607,9 @@ function outreachEmail(ctx: Ctx, params: Params): Built {
         '',
         `AI assistants keep citing ${cited} when people ask questions like ${asked}.${presence}`,
         '',
-        `Would you consider including ${B} the next time the piece is updated? Happy to make it easy:`,
+        listed
+          ? `Thank you for covering ${B} there. Would you consider updating our entry the next time the piece is revised? Happy to make it easy:`
+          : `${listed === false && onPage.length ? `The piece covers ${onPage.slice(0, 3).join(', ')} but not ${B}. ` : ''}Would you consider including ${B} the next time it is updated? Happy to make it easy:`,
         '- A walkthrough or a full-access account for hands-on testing',
         '- Current pricing, screenshots and customer numbers you can verify',
         `- A short expert quote from our [CEO / Head of Product] on ${topic}`,
@@ -592,13 +624,14 @@ function outreachEmail(ctx: Ctx, params: Params): Built {
     '',
     '---',
     `Editor notes: ${domain} appeared in ${respIds.size} AI answers in the last ${data.days} days; ${B} was mentioned in ${pct(brandRate)} of them${comps.length ? `, ${comps[0]} in ${pct(compRate)}` : ''}.`,
-    ...(topUrl ? [`Most-cited URL: ${topUrl[0]} (${topUrl[1].n}×)`] : []),
+    ...(topUrl ? [`Page to ask about: ${topUrl[0]} (cited ${topUrl[1].n}×${page?.updatedOn ? `, updated ${page.updatedOn}` : ''})`] : []),
+    listed === null ? `Open the page first and check whether it already names ${B}.` : `When the page was last read (${page!.readAt.slice(0, 10)}) it ${listed ? 'already named' : 'did not name'} ${B}.`,
     'Find the right contact (editor or vendor-relations team) and personalize the first line before sending.',
   ];
   return {
     title: `Outreach email to ${domain}`,
     body: [...body, ...notes].join('\n') + '\n',
-    meta: { domain, citedIn: respIds.size, brandMentionRate: brandRate, competitors: comps, topUrl: topUrl?.[0] ?? null },
+    meta: { domain, citedIn: respIds.size, brandMentionRate: brandRate, competitors: comps, topUrl: topUrl?.[0] ?? null, pageNamesBrand: listed, pageNames: onPage },
   };
 }
 
