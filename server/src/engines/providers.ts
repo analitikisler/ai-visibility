@@ -17,7 +17,7 @@ interface ResponsesOutput {
 interface ResponsesBody { model?: string; output?: ResponsesOutput[] }
 
 /** Result ids an answer credits with inline markers: "[1]", "[2, 3]", "[web:1]" (Perplexity). */
-function markedIds(text: string): Set<string> {
+export function markedIds(text: string): Set<string> {
   // "[1](https://…)" is an ordinary link.
   const groups = text.matchAll(/\[((?:web:)?\d{1,3}(?:\s*,\s*(?:web:)?\d{1,3})*)\](?!\()/g);
   return new Set([...groups].flatMap((m) => m[1]!.split(',').map((x) => x.trim().replace('web:', ''))));

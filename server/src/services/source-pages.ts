@@ -123,6 +123,7 @@ async function readPages(project: Project, urls: string[], fetcher: PageFetcher)
     byOrigin.set(origin, [...(byOrigin.get(origin) ?? []), url]);
   }
   const queue = [...byOrigin];
+  const key = trackedKey(project);
   const worker = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [origin, pages] = next;
@@ -135,8 +136,9 @@ async function readPages(project: Project, urls: string[], fetcher: PageFetcher)
           console.error('[source-pages] could not read', url, err);
           outcome = { status: 'error' };
         }
-        // The project may have been deleted while its pages were being read.
-        if (!getProject(project.id)) return;
+        // Deleted, or its brand or competitors changed, while its pages were being read: what this pass finds is no use.
+        const latest = getProject(project.id);
+        if (!latest || trackedKey(latest) !== key) return;
         savePage(project, url, outcome);
       }
     }
@@ -153,11 +155,42 @@ export function startPageReading(project: Project, opts: { requested?: boolean; 
   if (!enabled() || running.has(project.id)) return 0;
   const urls = dueUrls(project, topCitedUrls(project), !!opts.requested);
   if (!urls.length) return 0;
-  const pass = readPages(project, urls, opts.fetcher ?? fetchText)
-    .catch((err) => console.error('[source-pages] pass failed', project.id, err))
-    .finally(() => running.delete(project.id));
-  running.set(project.id, pass);
+  track(project, readPages(project, urls, opts.fetcher ?? fetchText), opts.fetcher);
   return urls.length;
+}
+
+/** Holds the project's pass until it is over; one that a brand or competitor change made useless is followed by another. */
+function track(project: Project, work: Promise<void>, fetcher?: PageFetcher): void {
+  const pass: Promise<void> = work
+    .catch((err) => console.error('[source-pages] pass failed', project.id, err))
+    .then(() => {
+      running.delete(project.id);
+      const latest = getProject(project.id);
+      if (latest && trackedKey(latest) !== trackedKey(project)) startPageReading(latest, { fetcher });
+      return running.get(project.id);
+    });
+  running.set(project.id, pass);
+}
+
+/** People edit several competitors in a row; wait for that to settle before requesting pages again. */
+const SETTLE_MS = 8000;
+
+/**
+ * After the brand or competitors change: re-reads the cited pages for the new names. Does nothing when no page needs
+ * it, or when a pass is running (that one starts over by itself).
+ */
+export function readPagesAfterChange(projectId: string, opts: { delayMs?: number; fetcher?: PageFetcher } = {}): void {
+  const project = getProject(projectId);
+  if (!project || !enabled() || running.has(projectId) || !dueUrls(project, topCitedUrls(project), false).length) return;
+  const settled = new Promise<void>((resolve) => {
+    setTimeout(resolve, opts.delayMs ?? SETTLE_MS).unref();
+  });
+  track(project, settled.then(() => {
+    const latest = getProject(projectId);
+    // Changed again while waiting: `track` starts the pass for the latest names.
+    if (!latest || trackedKey(latest) !== trackedKey(project)) return;
+    return readPages(latest, dueUrls(latest, topCitedUrls(latest), false), opts.fetcher ?? fetchText);
+  }), opts.fetcher);
 }
 
 /** Resolves when the project's current pass (if any) is over. */

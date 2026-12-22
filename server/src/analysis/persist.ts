@@ -6,7 +6,7 @@ import type { EngineId, Project } from '../../../shared/types.ts';
 import { claudeSentiment } from '../engines/catalog.ts';
 import type { EngineAnswer } from '../engines/types.ts';
 import { analyzeAnswer, type Analysis } from './analyze.ts';
-import { classifySource } from './citations.ts';
+import { classifySource, pageKey } from './citations.ts';
 import { trackedEntities, type TrackedEntity } from './entities.ts';
 
 const cache = new Map<string, StatementSync>();
@@ -23,7 +23,7 @@ const INSERT_RESPONSE = `INSERT INTO responses (id, run_id, project_id, prompt_i
 const INSERT_MENTION = `INSERT INTO mentions (id, response_id, project_id, prompt_id, engine, entity_type, competitor_id, entity_name, position,
   count, sentiment, sentiment_label, context, day, sentiment_source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 const INSERT_CITATION = `INSERT INTO citations (id, response_id, project_id, prompt_id, engine, url, domain, title, position, source_type,
-  competitor_id, day, retrieved) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`;
+  competitor_id, day, retrieved, page_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`;
 
 export interface ResponseInput {
   runId: string;
@@ -65,8 +65,11 @@ export function persistResponse(input: ResponseInput, entities: TrackedEntity[] 
   const ctx = { projectId: project.id, promptId: input.promptId, engine: input.engine, day: input.day };
   insertMentions(rid, ctx, a);
   for (const c of a.citations) {
-    stmt(INSERT_CITATION).run(id('cit'), rid, project.id, input.promptId, input.engine, c.url, c.domain, c.title, c.position,
-      c.sourceType, c.competitorId, input.day, c.retrieved ? 1 : 0);
+    // A page keeps the address it was first stored with, so other spellings of it (www., trailing slash) count together.
+    const key = pageKey(c.url);
+    const known = stmt('SELECT url FROM citations WHERE project_id = ? AND page_key = ? LIMIT 1').get(project.id, key) as { url: string } | undefined;
+    stmt(INSERT_CITATION).run(id('cit'), rid, project.id, input.promptId, input.engine, known?.url ?? c.url, c.domain, c.title, c.position,
+      c.sourceType, c.competitorId, input.day, c.retrieved ? 1 : 0, key);
   }
   return rid;
 }

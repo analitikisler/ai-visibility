@@ -1,8 +1,11 @@
 // Plan: rule-based, prioritized recommendations with stable keys. User status lives in recommendation_state.
+import { createHash } from 'node:crypto';
+import { pageKey } from '../analysis/citations.ts';
 import { all, daysAgo, get, nowIso, parseJson, run } from '../db/index.ts';
 import { missedPages, rangeFor } from '../crawlers/overview.ts';
 import { COMMUNITY_SITES, COMPLAINT_SITES, MARKETPLACES, onSite, REVIEW_SITES, VIDEO_SITES } from '../analysis/source-page.ts';
 import type { CitedPage, EngineId, Project, Recommendation, RecommendationOutcome, RecStatus, SourceType } from '../../../shared/types.ts';
+import { citationsComparable } from './citation-rule.ts';
 import { recordEvent } from './events.ts';
 import { pageNames } from './source-pages.ts';
 import { marginPoints } from './stats.ts';
@@ -60,8 +63,22 @@ const nameList = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).j
 const pageLine = (p: CitedUrl) => `${quote(p.title)} (${p.url}) — cited in ${plural(p.responses, 'answer')}${p.page?.updatedOn ? `, updated ${p.page.updatedOn}` : ''}`;
 const isHome = (url: string) => new URL(url).pathname.replace(/\/+$/, '') === '';
 
+type Statuses = Map<string, RecStatus>;
+const isHandled = (s: RecStatus | undefined) => s === 'done' || s === 'dismissed';
+/** Key of an action about one page: "outreach:site.com:1a2b3c4d5e". */
+const pageRecKey = (group: string, url: string) => `${group}:${createHash('sha256').update(pageKey(url)).digest('hex').slice(0, 10)}`;
+/**
+ * The pages of a group to list actions for: the most-cited one nobody has dealt with, plus those done or dismissed
+ * (listed so that can be undone). Dealing with one page brings up the next.
+ */
+function pagesToList(group: string, pages: CitedUrl[], statuses: Statuses): CitedUrl[] {
+  const handled = pages.filter((p) => isHandled(statuses.get(pageRecKey(group, p.url))));
+  const next = pages.find((p) => !handled.includes(p));
+  return next ? [next, ...handled] : handled;
+}
+
 /** Pages on competitors' sites that carry answers without the brand → publish something better. */
-function rivalPageRules({ data }: DiagnosisContext, out: Rec[]): void {
+function rivalPageRules({ data }: DiagnosisContext, statuses: Statuses, out: Rec[]): void {
   const B = data.project.name;
   const best = new Map<string, CitedUrl[]>();
   for (const p of citedUrls(data, 'competitor')) {
@@ -69,20 +86,19 @@ function rivalPageRules({ data }: DiagnosisContext, out: Rec[]): void {
     best.set(p.competitorId, [...(best.get(p.competitorId) ?? []), p]);
   }
   const top = [...best.entries()].sort((a, b) => b[1][0]!.withoutBrand - a[1][0]!.withoutBrand).slice(0, 3);
-  for (const [competitorId, pages] of top) {
-    const name = data.entities.find((e) => e.key === competitorId)?.name;
-    const p = pages[0]!;
+  for (const p of top.flatMap(([competitorId, pages]) => pagesToList(`rival-page:${competitorId}`, pages, statuses))) {
+    const name = data.entities.find((e) => e.key === p.competitorId)?.name;
     if (!name) continue;
     const topic = data.prompts.get(p.prompts[0] ?? '')?.topic;
     out.push({
-      key: `rival-page:${competitorId}`,
+      key: pageRecKey(`rival-page:${p.competitorId}`, p.url),
       title: `Publish a better page than ${name}'s ${quote(p.title, 70)}`,
       description: `AI answers cite this ${name} page for questions where ${B} isn't named. Publish a page that answers the same questions more completely: a direct answer first, current numbers, a fair comparison and a visible date.`,
       category: 'content', impact: p.withoutBrand >= 10 ? 'high' : 'medium', effort: 'medium',
       priority: capPriority(54 + 2 * Math.min(p.withoutBrand, 15), 84),
       driver: 'content_coverage',
       evidence: [
-        ...pages.slice(0, 3).map((x) => `${pageLine(x)}, ${num(x.withoutBrand)} without ${B}${x.page?.wordCount ? `; ${num(x.page.wordCount)} words` : ''}`),
+        `${pageLine(p)}, ${num(p.withoutBrand)} without ${B}${p.page?.wordCount ? `; ${num(p.page.wordCount)} words` : ''}`,
         `Cited for: ${p.prompts.slice(0, 3).map((pid) => quote(data.prompts.get(pid)?.text ?? '', 60)).join(', ')}`,
       ],
       relatedPromptIds: p.prompts.slice(0, 10),
@@ -99,7 +115,7 @@ function ownPageRules({ data }: DiagnosisContext, out: Rec[]): void {
   const prevAnswers = get<{ n: number }>(
     `SELECT COUNT(*) n FROM responses r JOIN prompts p ON p.id = r.prompt_id AND p.active = 1
      WHERE r.project_id = ? AND r.day >= ? AND r.day < ? AND r.error IS NULL`, [data.project.id, prevFrom, data.from])?.n ?? 0;
-  const prev = prevAnswers < 20 || data.responses.length < 20 ? [] : all<{ url: string; title: string; n: number }>(
+  const prev = !citationsComparable(prevFrom) || prevAnswers < 20 || data.responses.length < 20 ? [] : all<{ url: string; title: string; n: number }>(
     `SELECT c.url, MAX(c.title) title, COUNT(DISTINCT c.response_id) n FROM citations c JOIN prompts p ON p.id = c.prompt_id AND p.active = 1
      WHERE c.project_id = ? AND c.source_type = 'own' AND c.retrieved = 0 AND c.day >= ? AND c.day < ? GROUP BY c.url HAVING n >= 5`, [data.project.id, prevFrom, data.from]);
 
@@ -134,7 +150,7 @@ function ownPageRules({ data }: DiagnosisContext, out: Rec[]): void {
   });
 }
 
-function contentRules(ctx: DiagnosisContext, out: Rec[]): void {
+function contentRules(ctx: DiagnosisContext, statuses: Statuses, out: Rec[]): void {
   const { data, brand, competitors, diagnosis } = ctx;
   const B = data.project.name;
   const respById = new Map(data.responses.map((r) => [r.id, r]));
@@ -201,11 +217,23 @@ function contentRules(ctx: DiagnosisContext, out: Rec[]): void {
       const bestRate = d.resp ? bestN / d.resp : 0;
       return { domain, d, share: totalCites ? d.cites / totalCites : 0, brandRate, bestKey, bestRate, gap: bestRate - brandRate, pages: pageGaps.get(domain) ?? [] };
     })
-    .filter((x) => x.pages.length > 0 || (x.share >= 0.03 && x.d.resp >= 5 && x.brandRate < brand.stats.visibility && x.gap >= 0.05))
+    .map((x) => ({ ...x, underIndexed: x.share >= 0.03 && x.d.resp >= 5 && x.brandRate < brand.stats.visibility && x.gap >= 0.05 }))
+    .filter((x) => x.pages.length > 0 || x.underIndexed)
     // A page known to leave the brand out is a surer target than a domain that merely under-indexes.
     .sort((a, b) => Number(b.pages.length > 0) - Number(a.pages.length > 0) || (b.pages[0]?.responses ?? 0) - (a.pages[0]?.responses ?? 0) || b.share * b.gap - a.share * a.gap)
-    .slice(0, 5);
-  for (const o of outreach) {
+    // One action per page known to leave the brand out, else one for the site. A site someone is already working on,
+    // or dismissed, stays one action.
+    .flatMap((o) => {
+      const group = `outreach:${o.domain}`;
+      const site = statuses.get(group);
+      if (site === 'dismissed' && !o.underIndexed) return [];
+      const perPage = o.pages.length > 0 && !(o.underIndexed && (site === 'in_progress' || site === 'dismissed'));
+      const targets: (CitedUrl | undefined)[] = perPage ? pagesToList(group, o.pages, statuses) : [undefined];
+      return targets.map((target) => ({ ...o, target, key: target ? pageRecKey(group, target.url) : group }));
+    });
+  // Five open ones at a time; those done or dismissed don't use up a place.
+  const open = new Set(outreach.filter((o) => !isHandled(statuses.get(o.key))).slice(0, 5));
+  for (const o of outreach.filter((x) => open.has(x) || isHandled(statuses.get(x.key)))) {
     const cName = data.entities.find((e) => e.key === o.bestKey)?.name ?? 'competitors';
     const topPrompts = [...o.d.prompts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([pid]) => pid);
     const review = onSite(o.domain, REVIEW_SITES);
@@ -213,30 +241,31 @@ function contentRules(ctx: DiagnosisContext, out: Rec[]): void {
     const video = onSite(o.domain, VIDEO_SITES);
     const complaints = onSite(o.domain, COMPLAINT_SITES);
     const shop = onSite(o.domain, MARKETPLACES);
-    const target = o.pages[0];
+    const { target } = o;
     const listed = target ? [] : citedUrls(data, 'third_party').filter((p) => p.domain === o.domain && pageNames(p.page, 'brand') === true);
     const how = review ? `Claim and complete your profile, refresh screenshots and pricing, and run a review campaign so AI answers that lean on ${o.domain} include ${B}.`
       : community ? `Have team members answer relevant threads transparently (disclosing affiliation) — AI assistants quote these discussions directly.`
       : complaints ? `Claim ${B}'s verified brand page, answer every open complaint and mark the resolved ones. Response and resolution rates are public there, and AI assistants repeat them.`
       : shop ? `If ${B} sells products there, complete the listings (attributes, photos, current price and stock) and invite buyers to review them.`
       : video ? `Publish or sponsor walkthroughs and comparison videos — transcripts are cited in AI answers.`
-      : target ? `Ask the editor to add ${B} to ${o.pages.length === 1 ? 'this page' : 'these pages'}: AI assistants already rely on ${o.pages.length === 1 ? 'it' : 'them'}, so an update can reach answers sooner than a new article.`
+      : target ? `Ask the editor to add ${B}: AI assistants already rely on this page, so an update can reach answers sooner than a new article.`
       : listed.length ? `${B} is already named on ${plural(listed.length, 'page')} cited there, so ask for a stronger entry (current features, pricing, who it suits) rather than an inclusion.`
       : `Pitch an inclusion in their roundups/comparisons or an update to existing articles so answers that rely on it mention ${B}.`;
     out.push({
-      key: `outreach:${o.domain}`,
+      key: o.key,
       title: review ? `Strengthen ${B}'s presence on ${o.domain}` : community ? `Join the conversations on ${o.domain}` : video ? `Get ${B} covered in ${o.domain} reviews`
         : complaints ? `Manage ${B}'s complaints page on ${o.domain}` : shop ? `Improve ${B}'s listings on ${o.domain}`
         : target ? `Get ${B} added to ${quote(target.title, 70)} on ${o.domain}`
         : listed.length ? `Improve how ${o.domain} covers ${B}` : `Get ${B} featured on ${o.domain}`,
       description: target
-        ? `${o.pages.length === 1 ? 'A page' : `${num(o.pages.length)} pages`} on ${o.domain} that AI answers cite ${o.pages.length === 1 ? 'names' : 'name'} ${nameList(rivalsOn(target.page))} but not ${B}. ${how}`
+        ? `A page on ${o.domain} that AI answers cite names ${nameList(rivalsOn(target.page))} but not ${B}. ${how}`
         : `${o.domain} accounts for ${pct(o.share)} of all citations in AI answers, and those answers mention ${cName} more often than ${B} (${pct(o.bestRate)} vs ${pct(o.brandRate)}). ${how}`,
       category: 'sources', impact: o.share >= 0.06 || (target?.responses ?? 0) >= 10 ? 'high' : 'medium', effort: 'medium',
       priority: capPriority((target ? 60 : 50) + o.share * 300 + Math.max(0, o.gap) * 60, target ? 92 : 88),
       driver: 'source_authority',
       evidence: [
-        ...o.pages.slice(0, 3).map((p) => `${pageLine(p)}; names ${nameList(rivalsOn(p.page))}, not ${B}`),
+        ...(target ? [`${pageLine(target)}; names ${nameList(rivalsOn(target.page))}, not ${B}`] : []),
+        ...(target && o.pages.length > 1 ? [`${plural(o.pages.length, 'cited page')} on ${o.domain} name competitors but not ${B}`] : []),
         ...listed.slice(0, 2).map((p) => `${pageLine(p)}; already names ${B}`),
         `Cited in ${plural(o.d.resp, 'answer')} (${pct(o.share)} of all citations)`,
         `${B} appears in ${pct(o.brandRate)} of those answers (${pct(brand.stats.visibility)} across all answers); ${cName} in ${pct(o.bestRate)}`,
@@ -526,16 +555,17 @@ export async function listRecommendations(project: Project, ctx: DiagnosisContex
       evidence: [`No AI answers collected in the last ${ctx.data.days} days`], relatedPromptIds: [],
     });
   }
-  contentRules(ctx, recs);
-  rivalPageRules(ctx, recs);
-  ownPageRules(ctx, recs);
-  technicalRules(ctx, project, recs);
-  await crawlerRules(ctx, project, recs);
-
   const states = new Map(
     all<{ rec_key: string; status: RecStatus; updated_at: string; snapshot_json: string | null }>(
       'SELECT rec_key, status, updated_at, snapshot_json FROM recommendation_state WHERE project_id = ?', [project.id]).map((s) => [s.rec_key, s]),
   );
+  const statuses: Statuses = new Map([...states].map(([key, s]) => [key, s.status]));
+  contentRules(ctx, statuses, recs);
+  rivalPageRules(ctx, statuses, recs);
+  ownPageRules(ctx, recs);
+  technicalRules(ctx, project, recs);
+  await crawlerRules(ctx, project, recs);
+
   // A recommendation that worked stops being suggested (its rule no longer fires). Keep it listed as done, as it read
   // when it was marked done, so its outcome can be seen.
   const current = new Set(recs.map((r) => r.key));

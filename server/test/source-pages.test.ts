@@ -1,18 +1,19 @@
 import './setup.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { daysAgo, get, id, insert, nowIso, run } from '../src/db/index.ts';
+import { all, daysAgo, get, id, insert, nowIso, run, setSetting } from '../src/db/index.ts';
 import { saveResponse } from '../src/analysis/persist.ts';
 import { extractCitations } from '../src/analysis/citations.ts';
 import { pageTypeOf, readSourcePage } from '../src/analysis/source-page.ts';
 import { sourceDomainsFor } from '../src/data/sources.ts';
 import type { FetchResult } from '../src/audit/http.ts';
 import { computeDiagnosis, negativeThemes, type MentionRow } from '../src/services/diagnose.ts';
+import { citationsComparable, upgradeCitations } from '../src/services/citation-rule.ts';
 import { createDraft } from '../src/services/drafts.ts';
-import { getSources, listResponses } from '../src/services/monitor.ts';
-import { createProject, getProject, listPrompts, updateProject } from '../src/services/projects.ts';
-import { listRecommendations } from '../src/services/recommendations.ts';
-import { citedPages, pageNames, pageReadingDone, pageReadingState, startPageReading, type PageFetcher } from '../src/services/source-pages.ts';
+import { getOverview, getSources, listResponses } from '../src/services/monitor.ts';
+import { addCompetitors, createProject, getProject, listPrompts, updateProject } from '../src/services/projects.ts';
+import { listRecommendations, setRecommendationStatus } from '../src/services/recommendations.ts';
+import { citedPages, pageNames, pageReadingDone, pageReadingState, readPagesAfterChange, startPageReading, type PageFetcher } from '../src/services/source-pages.ts';
 import type { Project } from '../../shared/types.ts';
 
 process.env.SOURCE_PAGES = 'on';
@@ -135,11 +136,11 @@ test('page facts become actions, lost-prompt sources and a matching email', asyn
   });
 
   const before = await listRecommendations(p);
-  assert.ok(!before.some((r) => r.key === 'outreach:mag.example'), 'nothing is claimed about an unread page');
+  assert.ok(!before.some((r) => r.key.startsWith('outreach:mag.example')), 'nothing is claimed about an unread page');
   startPageReading(p, { fetcher });
   await pageReadingDone(p.id);
   const recs = await listRecommendations(p);
-  const outreach = recs.find((r) => r.key === 'outreach:mag.example')!;
+  const outreach = recs.find((r) => r.key.startsWith('outreach:mag.example'))!;
   assert.match(outreach.title, /Get Echoly added to "10 best CRM tools"/);
   assert.match(outreach.evidence[0]!, /cited in 4 answers.*names (Rivalo and Otherly|Otherly and Rivalo), not Echoly/);
   assert.match(recs.find((r) => r.key.startsWith('rival-page:'))!.title, /Rivalo's "CRM guide"/);
@@ -156,7 +157,7 @@ test('page facts become actions, lost-prompt sources and a matching email', asyn
 
   // Once the page names the brand, the action goes away.
   run("UPDATE cited_pages SET entities_json = '[{\"key\":\"brand\",\"name\":\"Echoly\",\"count\":1,\"linked\":false}]' WHERE url = ?", [list]);
-  assert.ok(!(await listRecommendations(p)).some((r) => r.key === 'outreach:mag.example'));
+  assert.ok(!(await listRecommendations(p)).some((r) => r.key.startsWith('outreach:mag.example')));
 });
 
 test('an own page that loses most of its citations is flagged; steady ones are not', async () => {
@@ -220,4 +221,101 @@ test('complaint themes are recognized in Turkish', () => {
   assert.deepEqual(themes('Arayüzü karmaşık, entegrasyonları yetersiz.'), ['ease of use', 'integrations', 'missing features']);
   assert.deepEqual(themes('Hatay şubesi kapalı, ücretsiz sürümü destekliyor.'), []);
   assert.deepEqual(themes('Fiyatı uygun.', 'positive'), []);
+});
+
+test('spellings of one address count as one page', () => {
+  const p = newProject('Juliety');
+  for (const url of ['https://www.mag.example/best/', 'https://mag.example/best', 'http://mag.example/best?utm_source=openai&srsltid=x', 'https://mag.example/best?p=2']) answer(p, 'Rivalo.', [url]);
+  const [source] = getSources(p.id, { days: 30 }).sources;
+  assert.deepEqual(source!.sampleUrls.map((u) => [u.url, u.count]), [['https://www.mag.example/best/', 3], ['https://mag.example/best?p=2', 1]]);
+});
+
+test('older citations are upgraded once, and counts across that day are not compared', async () => {
+  const p = newProject('Kilony');
+  const own = 'https://kilony.example.com/guide';
+  for (let i = 0; i < 25; i++) answer(p, 'Kilony.', [own], { day: daysAgo(40) });
+  for (let i = 0; i < 25; i++) answer(p, 'Kilony.', []);
+  const losing = async () => (await listRecommendations(getProject(p.id)!)).some((r) => r.key === 'refresh-own-pages');
+  assert.ok(await losing(), 'a real drop is reported');
+  assert.equal(getOverview(p.id, { days: 30 })!.kpis.citations.delta, -25);
+
+  const urls = ['https://a.example/1', 'https://b.example/2', 'https://c.example/3'];
+  for (const text of ['Rivalo [1][3].', 'Rivalo [9].', 'Rivalo.', 'Rivalo [1](https://a.example/1) [2].']) answer(p, text, urls);
+  run("UPDATE responses SET engine = 'perplexity' WHERE project_id = ? AND text LIKE 'Rivalo%'", [p.id]);
+  answer(p, 'Old.', ['https://spell.example/x']);
+  // As stored before the change: no key, every spelling kept.
+  run("UPDATE citations SET url = 'https://www.spell.example/x/' WHERE url = 'https://spell.example/x'");
+  answer(p, 'Old.', ['https://spell.example/x']);
+  answer(p, 'Old.', ['https://spell.example/x']);
+  run("UPDATE citations SET url = 'https://spell.example/x' WHERE project_id = ? AND url LIKE '%spell.example%' AND id NOT IN (SELECT id FROM citations WHERE url LIKE '%spell.example%' ORDER BY rowid LIMIT 1)", [p.id]);
+  run("UPDATE citations SET page_key = ''");
+
+  upgradeCitations();
+  assert.deepEqual(all<{ text: string; found: string | null }>(
+    `SELECT r.text, group_concat(CASE WHEN c.retrieved = 1 THEN c.position END) found FROM responses r JOIN citations c ON c.response_id = r.id
+     WHERE r.project_id = ? AND r.engine = 'perplexity' GROUP BY r.id ORDER BY r.rowid`, [p.id]).map((r) => r.found), ['2', null, null, null]);
+  assert.deepEqual(all<{ url: string; n: number }>("SELECT url, COUNT(*) n FROM citations WHERE url LIKE '%spell.example%' GROUP BY url").map((r) => [r.url, r.n]), [['https://spell.example/x', 3]]);
+  assert.equal(get<{ n: number }>("SELECT COUNT(*) n FROM citations WHERE page_key = ''")!.n, 0);
+  const markers = () => get<{ n: number }>("SELECT COUNT(*) n FROM project_events WHERE project_id = ? AND kind = 'tracking_changed'", [p.id])!.n;
+  assert.equal(markers(), 1);
+  assert.equal(await losing(), false);
+  assert.equal(getOverview(p.id, { days: 30 })!.kpis.citations.delta, null);
+  assert.deepEqual([citationsComparable(daysAgo(0)), citationsComparable(daysAgo(-1))], [false, true]);
+  upgradeCitations();
+  assert.equal(markers(), 1, 'runs once');
+  setSetting('CITATIONS_CREDITED_ONLY_SINCE', 'never');
+  assert.ok(await losing());
+});
+
+test('changing competitors re-reads pages by itself, also in the middle of a pass', async () => {
+  const p = newProject('Limaly');
+  const page = 'https://mag.example/list';
+  answer(p, 'Rivalo.', [page]);
+  const pages = { [page]: response(page, 200, html('Tools', '<p>Rivalo, Newly, Lately</p>')) };
+  const names = () => citedPages(getProject(p.id)!).get(page)?.entities.map((e) => e.name).sort();
+  startPageReading(p, { fetcher: site(pages).fetcher });
+  await pageReadingDone(p.id);
+  assert.deepEqual(names(), ['Rivalo']);
+
+  const { asked, fetcher } = site(pages);
+  addCompetitors(p.id, [{ name: 'Newly' }]);
+  readPagesAfterChange(p.id, { delayMs: 5, fetcher });
+  assert.equal(pageReadingState(getProject(p.id)!).running, true);
+  addCompetitors(p.id, [{ name: 'Lately' }]);
+  readPagesAfterChange(p.id, { delayMs: 5, fetcher });
+  // Keeps the process alive: the settling timer doesn't.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await pageReadingDone(p.id);
+  assert.deepEqual(names(), ['Lately', 'Newly', 'Rivalo']);
+  assert.equal(asked.filter((u) => u === page).length, 1, 'edits in a row cause one pass');
+
+  // A change while pages are being requested.
+  let changed = false;
+  run("UPDATE cited_pages SET tracked_key = '' WHERE project_id = ?", [p.id]);
+  startPageReading(getProject(p.id)!, { fetcher: async (url, o) => {
+    if (!changed) { changed = true; addCompetitors(p.id, [{ name: 'Compare' }]); }
+    return fetcher(url, o);
+  } });
+  await pageReadingDone(p.id);
+  assert.ok(names()?.includes('Lately'), 'the pass started over for the new set');
+});
+
+test('finishing or dismissing one page brings up the next on the same site', async () => {
+  const p = newProject('Mikely');
+  const pages = ['https://mag.example/a', 'https://mag.example/b', 'https://mag.example/c'];
+  pages.forEach((url, i) => { for (let n = 0; n < 6 - i; n++) answer(p, 'Rivalo.', [url]); });
+  startPageReading(p, { fetcher: site(Object.fromEntries(pages.map((u) => [u, response(u, 200, html(`Page ${u.at(-1)}`, '<p>Rivalo</p>'))]))).fetcher });
+  await pageReadingDone(p.id);
+  const list = async () => (await listRecommendations(p)).filter((r) => r.key.startsWith('outreach:mag.example')).map((r) => [r.title.match(/"Page (.)"/)?.[1], r.status]);
+  const key = async (letter: string) => (await listRecommendations(p)).find((r) => r.title.includes(`"Page ${letter}"`))!.key;
+  assert.deepEqual(await list(), [['a', 'open']]);
+  await setRecommendationStatus(p, await key('a'), 'done');
+  assert.deepEqual(await list(), [['b', 'open'], ['a', 'done']]);
+  await setRecommendationStatus(p, await key('b'), 'dismissed');
+  assert.deepEqual(await list(), [['c', 'open'], ['a', 'done'], ['b', 'dismissed']]);
+  await setRecommendationStatus(p, await key('b'), 'open');
+  assert.deepEqual(await list(), [['b', 'open'], ['a', 'done']]);
+  // A site dismissed as a whole (before actions were per page) stays dismissed.
+  run("INSERT INTO recommendation_state (project_id, rec_key, status, updated_at) VALUES (?, 'outreach:mag.example', 'dismissed', ?)", [p.id, nowIso()]);
+  assert.ok(!(await list()).some(([, status]) => status === 'open'));
 });

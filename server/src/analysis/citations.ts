@@ -26,12 +26,15 @@ export function normalizeDomain(input: string): string {
   }
 }
 
+/** Click ids and campaign tags: they change per visit, never what the page shows. */
+const TRACKING_PARAM = /^(?:utm_.*|srsltid|gclid|fbclid|msclkid)$/i;
+
 function cleanUrl(raw: string): URL | null {
   try {
     const u = new URL(raw.trim());
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
     u.hash = '';
-    for (const k of [...u.searchParams.keys()]) if (/^utm_/i.test(k)) u.searchParams.delete(k);
+    for (const k of [...u.searchParams.keys()]) if (TRACKING_PARAM.test(k)) u.searchParams.delete(k);
     u.hostname = u.hostname.toLowerCase();
     return u;
   } catch {
@@ -41,6 +44,11 @@ function cleanUrl(raw: string): URL | null {
 
 /** Dedupe key: host without www, path without trailing slash, remaining query. */
 const dedupeKey = (u: URL) => `${u.hostname.replace(/^www\./, '')}${u.pathname.replace(/\/+$/, '')}${u.search}`;
+/** Same for every spelling of a page's address. */
+export function pageKey(url: string): string {
+  const u = cleanUrl(url);
+  return u ? dedupeKey(u) : url;
+}
 
 const domainMatches = (domain: string, target: string) => !!target && (domain === target || domain.endsWith(`.${target}`));
 
@@ -72,7 +80,7 @@ export function classifySource(domain: string, project: Project, url?: string): 
   return comp ? { sourceType: 'competitor', competitorId: comp.id } : { sourceType: 'third_party', competitorId: null };
 }
 
-function linksInText(text: string): EngineCitation[] {
+export function linksInText(text: string): EngineCitation[] {
   const out: EngineCitation[] = [];
   for (const m of text.matchAll(/\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g)) out.push({ url: m[2]!, title: m[1]!.trim() });
   const withoutLinks = text.replace(/\]\((https?:\/\/[^\s)]+)\)/g, ']');

@@ -24,6 +24,7 @@ import insights from './routes/insights.ts';
 import audit from './routes/audit.ts';
 import crawlers from './routes/crawlers.ts';
 import ingest from './routes/ingest.ts';
+import { upgradeCitations } from './services/citation-rule.ts';
 import { startScheduler } from './services/scheduler.ts';
 import { startSentimentWorker } from './services/sentiment.ts';
 import { backfillIngestTokens, rescoreNewSentimentLanguages } from './services/projects.ts';
@@ -156,6 +157,11 @@ if (existsSync(WEB_DIST)) {
 const server = serve({ fetch: app.fetch, port: PORT }, (info) => {
   console.log(`[server] listening on http://localhost:${info.port}`);
   backfillIngestTokens();
+  try {
+    upgradeCitations();
+  } catch (err) {
+    console.error('[citations] could not upgrade stored citations', err);
+  }
   try {
     rescoreNewSentimentLanguages();
   } catch (err) {

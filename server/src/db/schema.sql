@@ -116,13 +116,14 @@ CREATE TABLE IF NOT EXISTS citations (
   project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   prompt_id     TEXT NOT NULL,
   engine        TEXT NOT NULL,
-  url           TEXT NOT NULL,
+  url           TEXT NOT NULL,         -- one spelling per page and project (see page_key)
   domain        TEXT NOT NULL,         -- normalized, no "www."
   title         TEXT NOT NULL DEFAULT '',
   position      INTEGER NOT NULL DEFAULT 1,
   source_type   TEXT NOT NULL DEFAULT 'third_party', -- 'own' | 'competitor' | 'third_party'
   competitor_id TEXT,
   day           TEXT NOT NULL,
+  page_key      TEXT NOT NULL DEFAULT '', -- the address without scheme, www., trailing slash and tracking parameters
   retrieved     INTEGER NOT NULL DEFAULT 0 -- 1 = found by the engine's search but not credited in the answer; never counted as a citation
 );
 CREATE INDEX IF NOT EXISTS idx_citations_project_day ON citations(project_id, day);

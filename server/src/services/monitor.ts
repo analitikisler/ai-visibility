@@ -7,6 +7,7 @@ import type {
   PromptTier, SentimentLabel, SeriesPoint, SourcesView, SourceStat, SourceType,
 } from '../../../shared/types.ts';
 import { engineDef, engineMode } from '../engines/catalog.ts';
+import { citationsComparable } from './citation-rule.ts';
 import { nameMatcher } from './diagnose.ts';
 import { listEvents } from './events.ts';
 import { citedPages, pageReadingState } from './source-pages.ts';
@@ -90,7 +91,7 @@ function kpi(cur: number, prev: number | null): Kpi {
 /** Ratio → 0..100 score with 2 decimals, rounded exactly like the leaderboard's 4-decimal ratios (no double rounding). */
 const score100 = (x: number) => Math.round(x * 10000) / 100;
 
-function brandKpis(cur: PeriodStats, prev: PeriodStats): Overview['kpis'] {
+function brandKpis(cur: PeriodStats, prev: PeriodStats, prevFrom: string): Overview['kpis'] {
   const hasPrev = prev.responses > 0;
   const vis = (p: PeriodStats) => score100(ratio(p.brandResponses, p.responses));
   const sov = (p: PeriodStats) => score100(ratio(p.entities.get('brand')?.rows ?? 0, p.totalRows));
@@ -115,7 +116,7 @@ function brandKpis(cur: PeriodStats, prev: PeriodStats): Overview['kpis'] {
     // No brand mentions → no sentiment to report (never a fabricated neutral 50).
     sentiment: curSent === null ? { value: null, delta: null } : kpi(curSent, prevSent),
     mentions: kpi(cur.entities.get('brand')?.rows ?? 0, hasPrev ? (prev.entities.get('brand')?.rows ?? 0) : null),
-    citations: kpi(cur.ownCitations, hasPrev ? prev.ownCitations : null),
+    citations: kpi(cur.ownCitations, hasPrev && citationsComparable(prevFrom) ? prev.ownCitations : null),
   };
 }
 
@@ -237,7 +238,7 @@ export function getOverview(projectId: string, f: AggFilter): Overview {
   const runCount = get<{ n: number }>("SELECT COUNT(*) n FROM runs WHERE project_id = ? AND status = 'completed' AND day BETWEEN ? AND ?", [projectId, cur.from, cur.to]);
   return {
     range: { from: cur.from, to: cur.to, days: f.days },
-    kpis: brandKpis(curStats, prevStats),
+    kpis: brandKpis(curStats, prevStats, prev.from),
     visibilityTrend: t.visibility,
     sovTrend: t.sov,
     leaderboard: leaderboard(project, curStats),
