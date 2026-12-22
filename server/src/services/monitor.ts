@@ -337,7 +337,7 @@ export function getSources(projectId: string, f: AggFilter): SourcesView {
     prompts: d.prompts, engines: (d.engines ?? '').split(',').filter(Boolean) as EngineId[], brandMentionedRate: r4(brandRate.get(d.domain) ?? 0),
     sampleUrls: urls.get(d.domain) ?? [],
   }));
-  const retrieved = get<{ n: number }>(`SELECT COUNT(*) n FROM citations c WHERE ${s.sql} AND c.retrieved = 1`, s.params)?.n ?? 0;
+  const retrieved = get<{ n: number }>(`SELECT COUNT(DISTINCT c.url) n FROM citations c WHERE ${s.sql} AND c.retrieved = 1`, s.params)?.n ?? 0;
   return { sources, byType, totalCitations: total, retrievedOnly: retrieved, pageReading: project ? pageReadingState(project) : { running: false, total: 0, read: 0, unreadable: 0 } };
 }
 

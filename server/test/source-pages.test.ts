@@ -172,6 +172,7 @@ test('an own page that loses most of its citations is flagged; steady ones are n
 
 test('pages only found by a search are shown on the answer and counted nowhere', async () => {
   const p = newProject('Golfo');
+  answer(p, 'Rivalo.', ['https://found.example/b found'], { day: daysAgo(1) });
   answer(p, 'Rivalo.', ['https://cited.example/a', 'https://found.example/b found', 'https://golfo.example.com/x found']);
   const view = getSources(p.id, { days: 30 });
   assert.deepEqual([view.sources.map((s) => s.domain), view.totalCitations, view.byType.own, view.retrievedOnly], [['cited.example'], 1, 0, 2]);
