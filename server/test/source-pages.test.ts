@@ -7,7 +7,7 @@ import { extractCitations } from '../src/analysis/citations.ts';
 import { pageTypeOf, readSourcePage } from '../src/analysis/source-page.ts';
 import { sourceDomainsFor } from '../src/data/sources.ts';
 import type { FetchResult } from '../src/audit/http.ts';
-import { computeDiagnosis } from '../src/services/diagnose.ts';
+import { computeDiagnosis, negativeThemes, type MentionRow } from '../src/services/diagnose.ts';
 import { createDraft } from '../src/services/drafts.ts';
 import { getSources, listResponses } from '../src/services/monitor.ts';
 import { createProject, getProject, listPrompts, updateProject } from '../src/services/projects.ts';
@@ -210,4 +210,14 @@ test("a rival's own complaint or product page is not a gap, and complaint sites 
   assert.equal(rec.title, "Manage Indigoly's complaints page on sikayetvar.com");
   assert.ok(!rec.evidence.some((e) => e.includes('not Indigoly')));
   assert.equal(rec.draft, undefined);
+});
+
+test('complaint themes are recognized in Turkish', () => {
+  const themes = (context: string, label = 'negative') =>
+    negativeThemes([{ responseId: 'r', key: 'brand', name: 'X', position: 1, count: 1, sentiment: label === 'negative' ? -0.6 : 0.5, label, context } satisfies MentionRow]).map((t) => t.theme).sort();
+  assert.deepEqual(themes('FİYATLARI yüksek ve müşteri hizmetlerine ulaşmak zor.'), ['pricing', 'support']);
+  assert.deepEqual(themes('Uygulama çok yavaş, sık sık hatalar veriyor.'), ['performance', 'reliability']);
+  assert.deepEqual(themes('Arayüzü karmaşık, entegrasyonları yetersiz.'), ['ease of use', 'integrations', 'missing features']);
+  assert.deepEqual(themes('Hatay şubesi kapalı, ücretsiz sürümü destekliyor.'), []);
+  assert.deepEqual(themes('Fiyatı uygun.', 'positive'), []);
 });

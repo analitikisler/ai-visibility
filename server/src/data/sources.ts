@@ -409,7 +409,7 @@ const KEYWORD_RES = new Map(
 );
 
 /** Lowercase ASCII, words separated by single spaces ("Sağlık & Güzellik" → "saglik guzellik"); keeps "-" and "/" inside words. */
-const foldTurkish = (s: string) =>
+export const foldTurkish = (s: string) =>
   s.toLowerCase().replace(/ı/g, 'i').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9/-]+/g, ' ').trim();
 
 /** Scores each industry by keyword hits (multi-word keywords count double), best first. */

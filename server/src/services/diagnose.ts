@@ -1,7 +1,7 @@
 // Diagnose: five driver scores (0..100) for the brand and each competitor, traced to answers, mentions and citations.
 // Reads the raw tables directly (no dependency on monitor aggregates) over the last `days` days.
 import { all, daysAgo, get } from '../db/index.ts';
-import { sourceDomainsFor } from '../data/sources.ts';
+import { foldTurkish, sourceDomainsFor } from '../data/sources.ts';
 import { ensureAudit } from '../audit/index.ts';
 import { AI_CATEGORIES } from '../crawlers/catalog.ts';
 import { ENGINES } from '../engines/catalog.ts';
@@ -256,12 +256,24 @@ const THEMES: [string, RegExp][] = [
   ['missing features', /missing|lacks?|limited|no support for/i],
 ];
 
+/** The same themes in Turkish, as word starts (suffixes follow) of text folded to ASCII. */
+const THEMES_TR: Record<string, RegExp> = {
+  pricing: /\b(?:fiyat|pahali|ucret(?!siz)|maliyet|fatura|zamli)/,
+  support: /\b(?:destek(?!l)|destegi|musteri hizmet|musteri temsilci|cagri merkez|yanit sure)/,
+  reliability: /\b(?:hata(?!y\b)|cokme|cokuyor|kesinti|ariza|guvenilmez|guvenilir degil|kararsiz)/,
+  'ease of use': /\b(?:karmasik|kafa karistir|ogrenme egrisi|ogrenmesi zor|kullanimi zor|kullanmasi zor|zor kullan)/,
+  performance: /\b(?:yavas|performans|gecikme|kasiyor)/,
+  integrations: /\b(?:entegrasyon|entegre)/,
+  'missing features': /\b(?:eksik|yetersiz|sinirli|desteklemiyor|bulunmuyor)/,
+};
+
 /** Most frequent complaint themes among negative mention contexts. */
 export function negativeThemes(rows: MentionRow[]): { theme: string; count: number }[] {
   const counts = new Map<string, number>();
   for (const r of rows) {
     if (!(r.label === 'negative' || r.sentiment <= -0.25)) continue;
-    for (const [theme, re] of THEMES) if (re.test(r.context)) counts.set(theme, (counts.get(theme) ?? 0) + 1);
+    const folded = foldTurkish(r.context);
+    for (const [theme, re] of THEMES) if (re.test(r.context) || THEMES_TR[theme]?.test(folded)) counts.set(theme, (counts.get(theme) ?? 0) + 1);
   }
   return [...counts.entries()].map(([theme, count]) => ({ theme, count })).sort((a, b) => b.count - a.count);
 }
