@@ -19,7 +19,7 @@ export interface EngineDef {
 export const ENGINES: readonly EngineDef[] = [
   { id: 'chatgpt', name: 'ChatGPT', vendor: 'OpenAI', keySetting: 'OPENAI_API_KEY', modelSetting: 'OPENAI_MODEL', defaultModel: 'gpt-5-mini', supportsCitations: true, economy: 'flex' },
   { id: 'claude', name: 'Claude', vendor: 'Anthropic', keySetting: 'ANTHROPIC_API_KEY', modelSetting: 'ANTHROPIC_MODEL', defaultModel: 'claude-sonnet-5-5', supportsCitations: true, economy: 'batch' },
-  { id: 'gemini', name: 'Gemini', vendor: 'Google', keySetting: 'GEMINI_API_KEY', modelSetting: 'GEMINI_MODEL', defaultModel: 'gemini-2.5-flash', supportsCitations: true, economy: 'batch' },
+  { id: 'gemini', name: 'Gemini', vendor: 'Google', keySetting: 'GEMINI_API_KEY', modelSetting: 'GEMINI_MODEL', defaultModel: 'gemini-3.8-flash', supportsCitations: true, economy: 'batch' },
   { id: 'perplexity', name: 'Perplexity', vendor: 'Perplexity', keySetting: 'PERPLEXITY_API_KEY', modelSetting: 'PERPLEXITY_MODEL', defaultModel: 'perplexity/sonar', supportsCitations: true, economy: null },
   { id: 'grok', name: 'Grok', vendor: 'xAI', keySetting: 'XAI_API_KEY', modelSetting: 'XAI_MODEL', defaultModel: 'grok-4.3', supportsCitations: true, economy: null },
   { id: 'deepseek', name: 'DeepSeek', vendor: 'DeepSeek', keySetting: 'DEEPSEEK_API_KEY', modelSetting: 'DEEPSEEK_MODEL', defaultModel: 'deepseek-flash', supportsCitations: false, economy: null },

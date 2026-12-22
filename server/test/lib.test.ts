@@ -30,6 +30,16 @@ test('cost estimate: cached input and batch discount', () => {
   assert.ok(estimateCostUsd('claude', 'claude-fable-5-2', usage, { batch: false }) > estimateCostUsd('claude', 'claude-opus-5-5', usage, { batch: false }));
 });
 
+test('cost estimate: Gemini models and free grounding', () => {
+  const usage = { inputTokens: 1_000_000, outputTokens: 100_000, cachedTokens: 0, searchCalls: 3 };
+  // Searches inside the monthly free allowance cost nothing, so only tokens count here.
+  assert.equal(estimateCostUsd('gemini', 'gemini-3.8-flash', usage, { batch: false }), 2.25);
+  assert.equal(estimateCostUsd('gemini', 'gemini-3.8-flash', usage, { batch: true }), 1.125);
+  // The retired 2.5 Flash id is served, and billed, as 3.5 Flash-Lite.
+  assert.equal(estimateCostUsd('gemini', 'gemini-3.5-flash-lite', usage, { batch: false }), 0.55);
+  assert.equal(estimateCostUsd('gemini', 'gemini-2.5-flash', usage, { batch: false }), 0.55);
+});
+
 test('extractJson finds the first balanced value', () => {
   assert.equal(extractJson('Here you go:\n```json\n{"a": [1, 2], "b": "}"}\n```\nthanks'), '{"a": [1, 2], "b": "}"}');
   assert.equal(extractJson('no json here'), null);
