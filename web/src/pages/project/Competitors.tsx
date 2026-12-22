@@ -239,7 +239,7 @@ function TrendCards({ ov }: { ov: Overview }) {
             legend="toggle"
             height={260}
             rollingAvg={smoothing === 'rolling' ? 7 : undefined}
-            ariaLabel={`${C.sections.visibilityTrend}: ${project.name} and competitors`}
+            ariaLabel={fmt(copy.misc.withCompetitors, { title: C.sections.visibilityTrend, name: project.name })}
           />
         </div>
       </Card>
@@ -247,7 +247,7 @@ function TrendCards({ ov }: { ov: Overview }) {
         <CardHeader title={O.sections.sovTrend} titleAddon={<InfoTip term={G.shareOfVoice} />} subtitle={C.sovBody} />
         <div className="px-4 pb-4 pt-3">
           {/* sovTrend rows are already shares of the day's mentions, so the stack reads as 100%. */}
-          <StackedAreaChart data={ov.sovTrend} series={series} format="percent" height={260} ariaLabel={`${O.sections.sovTrend}: ${project.name} and competitors`} />
+          <StackedAreaChart data={ov.sovTrend} series={series} format="percent" height={260} ariaLabel={fmt(copy.misc.withCompetitors, { title: O.sections.sovTrend, name: project.name })} />
         </div>
       </Card>
     </div>
@@ -372,7 +372,7 @@ function HeadToHead({ ov }: { ov: Overview }) {
     <Card>
       <CardHeader
         title={C.sections.headToHead}
-        subtitle={`${project.name} vs ${comp.name} · ${fmt(copy.filters.range.lastDays, { days })}`}
+        subtitle={`${fmt(copy.misc.versus, { a: project.name, b: comp.name })} · ${fmt(copy.filters.range.lastDays, { days })}`}
         actions={
           <Select<string>
             label={C.headToHead.pick}

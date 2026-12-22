@@ -39,6 +39,7 @@ import { cn } from '@/lib/cn';
 import { BRAND_COLOR } from '@/lib/colors';
 import { errorMessage, isNotFound, useEngines, useSettings, useTestNotification, useUpdateSettings, useUsage } from '@/lib/api';
 import { dayLabel, num, pct, relativeTime, usd } from '@/lib/format';
+import { locale } from '@/lib/lang';
 
 const W = copy.pages.workspaceSettings;
 const U = W.usage;
@@ -284,7 +285,7 @@ type Period = (typeof PERIODS)[number];
 function monthName(label: string): string {
   const m = /^(\d{4})-(\d{2})$/.exec(label);
   if (!m) return label;
-  return new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(+m[1]!, +m[2]! - 1, 1)));
+  return new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(+m[1]!, +m[2]! - 1, 1)));
 }
 
 const NOTE_TONES = {

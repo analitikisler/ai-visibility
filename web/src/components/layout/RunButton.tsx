@@ -66,7 +66,7 @@ export function RunProgress({ run, className }: { run: Run | null; className?: s
       <ProgressBar
         value={run && run.totalJobs ? (run.doneJobs + run.failedJobs) / run.totalJobs : 0}
         indeterminate={!run || run.status === 'queued'}
-        label="Check progress"
+        label={copy.misc.checkProgress}
       />
       <p className="mt-2 font-mono text-xs text-muted-foreground tnum">
         {run && run.totalJobs ? fmt(rc.running, { done: run.doneJobs + run.failedJobs, total: run.totalJobs }) : rc.queued}
@@ -149,7 +149,7 @@ export function RunButton({ className }: { className?: string }) {
             value={total ? done / total : 0}
             indeterminate={queued}
             size="xs"
-            label="Check progress"
+            label={copy.misc.checkProgress}
             className="absolute inset-x-0 bottom-0 rounded-none bg-transparent"
           />
         </div>

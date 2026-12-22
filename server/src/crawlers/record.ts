@@ -1,4 +1,5 @@
 // Classifies raw hits (bot vs AI referral vs other) and writes them to bot_events / referral_events.
+import { L, toLang, withLang } from '../lib/lang.ts';
 import { createHash } from 'node:crypto';
 import { all, db, get, id, tx } from '../db/index.ts';
 import { notify } from '../services/notify.ts';
@@ -175,14 +176,14 @@ export function recordHits(projectId: string, hits: Hit[], source: EventSource, 
   if (db.isTransaction) write();
   else tx(write);
   if (fresh.length) {
-    const project = get<{ id: string; name: string; domain: string }>('SELECT id, name, domain FROM projects WHERE id = ? AND is_demo = 0', [projectId]);
+    const project = get<{ id: string; name: string; domain: string; language: string }>('SELECT id, name, domain, language FROM projects WHERE id = ? AND is_demo = 0', [projectId]);
     for (const a of project ? fresh : []) {
-      notify('new_agent', {
-        project, title: `New AI agent on ${project!.domain}: ${a.name}`,
-        text: `${a.name} (${a.operator}) fetched ${a.path} for the first time.`,
+      withLang(toLang(project!.language), () => notify('new_agent', {
+        project: { id: project!.id, name: project!.name, domain: project!.domain }, title: L(`New AI agent on ${project!.domain}: ${a.name}`, `${project!.domain} sitesinde yeni yapay zekâ botu: ${a.name}`),
+        text: L(`${a.name} (${a.operator}) fetched ${a.path} for the first time.`, `${a.name} (${a.operator}), ${a.path} sayfasını ilk kez açtı.`),
         data: { agent: a.name, operator: a.operator, category: a.category, path: a.path },
         once: { key: `${projectId}:new_agent:${a.name}`, value: 'sent' },
-      });
+      }));
     }
   }
   return out;

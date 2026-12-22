@@ -17,6 +17,7 @@ import {
   type SeriesDef,
   type ValueFormat,
 } from './common';
+import { copy, fmt } from '@/content/copy';
 
 type Row = Record<string, string | number | null | undefined>;
 
@@ -115,7 +116,7 @@ export function TrendChart({
   const ordered = useMemo(() => [...series].sort((a, b) => Number(!!b.emphasis) - Number(!!a.emphasis)), [series]);
   const visible = ordered.filter((s) => !hidden.has(s.key));
   const smoothing = rollingAvg && rollingAvg > 1 ? Math.round(rollingAvg) : 0;
-  const smoothLabel = smoothing ? `${smoothing}-day avg` : null;
+  const smoothLabel = smoothing ? fmt(copy.misc.smoothed, { days: smoothing }) : null;
   const plotted = useMemo(
     () => (smoothing ? rollingMean(data, series.map((s) => s.key), smoothing) : data),
     [data, series, smoothing],
@@ -166,7 +167,7 @@ export function TrendChart({
       ) : (
         smoothLabel && <div className="mb-2 text-right text-2xs font-medium text-subtle">{smoothLabel}</div>
       )}
-      <div role="img" aria-label={ariaLabel ?? `Trend of ${series.map((s) => s.name).join(', ')}`} style={{ height }}>
+      <div role="img" aria-label={ariaLabel ?? fmt(copy.misc.trendOf, { names: series.map((s) => s.name).join(', ') })} style={{ height }}>
         <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 600, height }}>
           <LineChart data={plotted} margin={{ top: 4, right: 8, bottom: 0, left: 0 }} accessibilityLayer={false}>
             <CartesianGrid vertical={false} stroke={gridStroke} />

@@ -140,7 +140,7 @@ export function HeatmapGrid({
 }
 
 /** Step legend for the heat ramp: "0% ▢▢▢▢▢▢▢▢ 100%". */
-export function HeatLegend({ low = '0%', high = '100%', className }: { low?: ReactNode; high?: ReactNode; className?: string }) {
+export function HeatLegend({ low = pct(0), high = pct(1), className }: { low?: ReactNode; high?: ReactNode; className?: string }) {
   return (
     <div className={cn('flex items-center gap-2 text-2xs text-subtle', className)} aria-hidden>
       <span>{low}</span>

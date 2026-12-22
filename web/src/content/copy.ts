@@ -7,7 +7,12 @@
 //   values in shared/types.ts, so `copy.labels.tier[prompt.tier]` type-checks.
 // - Numbers are formatted by the caller before they
 //   go into a template: pass "38%", "+6 pts", "#2.4", never raw ratios.
+// - English lives here, Turkish in ./tr. `copy` is the one for the reader's language (lib/lang.ts).
 // ============================================================================
+
+import { lang } from '../lib/lang';
+import { overlay } from './merge';
+import { tr } from './tr';
 
 type Vars = Record<string, string | number | null | undefined>;
 
@@ -24,7 +29,7 @@ export function plural(count: number, forms: { readonly one: string; readonly ot
   return fmt(count === 1 ? forms.one : forms.other, { count, ...vars });
 }
 
-export const copy = {
+export const en = {
   // ------------------------------------------------------------------ app shell
   app: {
     name: 'ai visibility',
@@ -157,6 +162,7 @@ export const copy = {
       downloaded: '{file} downloaded.',
     },
 
+    language: { label: 'Language' },
     theme: {
       label: 'Theme',
       light: 'Light',
@@ -2262,6 +2268,65 @@ export const copy = {
       copyright: '© {year} Analitik İşler',
     },
   },
+  // ------------------------------------------------------------------ small shared words
+  misc: {
+    loading: 'Loading',
+    breadcrumb: 'Breadcrumb',
+    dismiss: 'Dismiss',
+    filters: 'Filters',
+    copyCode: 'Copy code',
+    copied: 'Copied to clipboard',
+    pagination: 'Pagination',
+    checkProgress: 'Check progress',
+    mainNav: 'Main',
+    gapToLeader: 'Gap to leader',
+    metric: 'Metric',
+    source: 'Source {n}: {domain}',
+    noPrevious: 'No data for the previous period',
+    about: 'About {term}',
+    aboutMetric: 'About this metric',
+    removeItem: 'Remove {name}',
+    tryAgain: 'Try again in a moment.',
+    trendOf: 'Trend of {names}',
+    stackedTrendOf: 'Stacked trend of {names}',
+    nothingYet: 'Nothing to show yet',
+    showAll: 'Show all {count}',
+    noData: 'No data in this period',
+    total: 'Total {value}',
+    theEngine: 'The engine',
+    engineInText: 'the engine',
+    you: 'You',
+    other: 'Other',
+    domain: 'Domain',
+    vsLeader: 'vs. the leading competitor on each driver',
+    smoothed: '{days}-day avg',
+    rankOf: 'of {total}',
+    leadsBy: '{name} leads by',
+    versus: '{a} vs {b}',
+    withCompetitors: '{title}: {name} and competitors',
+    trend: '{metric} trend',
+    home: 'ai visibility projects',
+    answers: { one: '1 answer', other: '{count} answers' },
+    prompts: { one: '1 prompt', other: '{count} prompts' },
+    change: { noise: 'within the margin of error', good: 'improved', bad: 'worse', none: 'no previous data', same: 'no change' },
+    llmsSample: { product: 'Product', pricing: 'Pricing', pricingNote: 'Plans and prices', docs: 'Docs', docsNote: 'Setup guides' },
+    unexpectedError: 'Unexpected error',
+    serverSlow: 'The server took longer than {seconds}s to answer. Try again.',
+    serverFailed: "The server couldn't finish that request (HTTP {status}). Try again.",
+    hero: {
+      aria: 'Example AI answer that recommends {brand} first',
+      brand: 'Your brand',
+      lead: 'For a team that size, three tools come up again and again:',
+      first: ' is the most recommended: quick setup and pricing that grows with the team.',
+      second: ' has deep reporting, with a steeper learning curve.',
+      third: ' is flexible, but key features sit on higher tiers.',
+      sources: 'Sources',
+      visibility: 'Visibility',
+      delta: '+6 pts',
+    },
+  },
 } as const;
 
-export type Copy = typeof copy;
+export type Copy = typeof en;
+/** The interface text in the reader's language. */
+export const copy: Copy = lang === 'tr' ? (overlay(en, tr) as Copy) : en;

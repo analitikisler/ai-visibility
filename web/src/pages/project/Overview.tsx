@@ -41,7 +41,8 @@ import { cn } from '@/lib/cn';
 import { BRAND_COLOR, OTHER_COLOR, SENTIMENT_COLORS } from '@/lib/colors';
 import { ENGINES } from '@/lib/engines';
 import { useFilterSearch, useFilters } from '@/lib/filters';
-import { compact, dayLabel, num, pct, plural as pluralCount, points, position, relativeTime, score, sentimentScore, usd } from '@/lib/format';
+import { compact, dayLabel, num, pct, points, position, relativeTime, score, sentimentScore, usd } from '@/lib/format';
+import { lower } from '@/lib/lang';
 
 const O = copy.pages.overview;
 const G = copy.glossary.metrics;
@@ -255,7 +256,7 @@ function TrendCard({ ov }: { ov: Overview }) {
               />
             )}
             <SegmentedControl<TrendMode>
-              label="Metric"
+              label={copy.misc.metric}
               value={mode}
               onChange={setMode}
               options={[
@@ -275,7 +276,7 @@ function TrendCard({ ov }: { ov: Overview }) {
           height={280}
           rollingAvg={mode === 'visibility' && smoothing === 'rolling' ? ROLLING_DAYS : undefined}
           markers={markers}
-          ariaLabel={`${mode === 'visibility' ? O.sections.visibilityTrend : O.sections.sovTrend}: ${project.name} and competitors`}
+          ariaLabel={fmt(copy.misc.withCompetitors, { title: mode === 'visibility' ? O.sections.visibilityTrend : O.sections.sovTrend, name: project.name })}
         />
         {ov.events.length > 0 && (
           <div className="mt-4 border-t border-border pt-3">
@@ -311,7 +312,7 @@ function ShareCard({ ov }: { ov: Overview }) {
     const out: DonutDatum[] = [];
     if (brand) out.push({ key: 'brand', name: brand.name, value: brand.shareOfVoice, color: BRAND_COLOR, emphasis: true });
     for (const c of top) out.push({ key: c.key, name: c.name, value: c.shareOfVoice, color: colorOf(c) });
-    if (rest.length) out.push({ key: 'other', name: 'Other', value: rest.reduce((s, c) => s + c.shareOfVoice, 0), color: OTHER_COLOR });
+    if (rest.length) out.push({ key: 'other', name: copy.misc.other, value: rest.reduce((s, c) => s + c.shareOfVoice, 0), color: OTHER_COLOR });
     return out;
   }, [ov.leaderboard, colorOf]);
   const brand = ov.leaderboard.find((e) => e.isBrand);
@@ -437,11 +438,11 @@ function Leaderboard({ ov }: { ov: Overview }) {
       {brand && leader && (
         <CardFooter className="mt-auto">
           <span>
-            {copy.metrics.rank} <span className="font-mono text-text tnum">#{brand.rank}</span> of {ov.leaderboard.length}
+            {copy.metrics.rank} <span className="font-mono text-text tnum">#{brand.rank}</span> {fmt(copy.misc.rankOf, { total: ov.leaderboard.length })}
             {leader.isBrand ? null : (
               <>
                 {' · '}
-                {leader.name} leads by <span className="font-mono text-text tnum">{points(gap)}</span>
+                {fmt(copy.misc.leadsBy, { name: leader.name })} <span className="font-mono text-text tnum">{points(gap)}</span>
               </>
             )}
           </span>
@@ -497,7 +498,7 @@ function SourcesCard({ ov }: { ov: Overview }) {
             color: colorFor(s.sourceType, s.competitorId),
             highlight: s.sourceType === 'own',
           }))}
-          labelHeader="Domain"
+          labelHeader={copy.misc.domain}
           valueHeader={copy.metrics.citations}
           empty={copy.pages.sources.subtitle}
         />
@@ -541,7 +542,7 @@ function EnginesCard({ engines }: { engines: EngineStat[] }) {
                 {copy.metrics.shareOfVoice} <span className="font-mono text-muted-foreground tnum">{pct(e.shareOfVoice)}</span>
               </span>
               <span>
-                <span className="font-mono text-muted-foreground tnum">{num(e.responses)}</span> {copy.metrics.answers.toLowerCase()}
+                <span className="font-mono text-muted-foreground tnum">{num(e.responses)}</span> {lower(copy.metrics.answers)}
               </span>
             </p>
           </li>
@@ -568,7 +569,7 @@ function TiersCard({ ov }: { ov: Overview }) {
               </span>
             ),
             value: t.visibility,
-            meta: pluralCount(t.prompts, 'prompt'),
+            meta: plural(t.prompts, copy.misc.prompts),
             color: BRAND_COLOR,
           }))}
           labelHeader={O.columns.tier}

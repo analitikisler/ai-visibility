@@ -1,5 +1,7 @@
 // Notifications: one workspace webhook that receives a JSON POST when something needs attention (a visibility drop,
 // a failed check, a new AI agent, the monthly budget reached). Delivery never blocks or fails the work that caused it.
+import { L, toLang, withLang } from '../lib/lang.ts';
+import { translateIfTr } from '../lib/phrases-tr.ts';
 import { daysAgo, get, getSetting, nowIso, parseJson, setSetting } from '../db/index.ts';
 import { BlockedUrlError, checkUrl, safeFetch } from '../lib/safe-fetch.ts';
 import type { NotificationDelivery, NotificationKind, NotificationSettings } from '../../../shared/types.ts';
@@ -46,7 +48,8 @@ function mask(url: string): string {
 
 export function notificationSettings(): NotificationSettings {
   const url = webhookUrl();
-  return { webhookUrl: url ? mask(url) : null, events: enabledKinds(), lastDelivery: parseJson<NotificationDelivery | null>(getSetting(KEYS.last), null) };
+  const last = parseJson<NotificationDelivery | null>(getSetting(KEYS.last), null);
+  return { webhookUrl: url ? mask(url) : null, events: enabledKinds(), lastDelivery: last ? { ...last, error: last.error && translateIfTr(last.error) } : null };
 }
 
 /** Saves the webhook URL (public http(s) only; null or '' clears it) and which events are sent. */
@@ -103,7 +106,7 @@ export async function deliver(payload: NotificationPayload): Promise<Notificatio
 }
 
 export const sendTestNotification = () =>
-  deliver({ event: 'test', title: 'Test notification', text: 'ai visibility can reach this webhook.', project: null, at: nowIso(), data: {} });
+  deliver({ event: 'test', title: L('Test notification', 'Deneme bildirimi'), text: L('ai visibility can reach this webhook.', 'ai visibility bu webhook’a ulaşabiliyor.'), project: null, at: nowIso(), data: {} });
 
 interface NotifyInput {
   project?: ProjectRef | null;
@@ -140,15 +143,23 @@ export function notify(kind: NotificationKind, input: NotifyInput): void {
 
 interface RunRow { project_id: string; status: string; error: string | null; total_jobs: number; failed_jobs: number; trigger: string }
 
-/** Called when a check reaches its final state: reports a failed check, or a real drop in visibility. Demo projects never notify. */
+/**
+ * Called when a check reaches its final state: reports a failed check, or a real drop in visibility, in the project's
+ * language. Demo projects never notify.
+ */
 export function notifyAfterRun(runId: string): void {
+  const p = get<{ language: string }>('SELECT p.language FROM runs r JOIN projects p ON p.id = r.project_id WHERE r.id = ?', [runId]);
+  withLang(toLang(p?.language), () => reportRun(runId));
+}
+
+function reportRun(runId: string): void {
   const r = get<RunRow>('SELECT project_id, status, error, total_jobs, failed_jobs, trigger FROM runs WHERE id = ?', [runId]);
   const p = r && get<ProjectRef & { is_demo: number }>('SELECT id, name, domain, is_demo FROM projects WHERE id = ?', [r.project_id]);
   if (!r || !p || p.is_demo) return;
   const project: ProjectRef = { id: p.id, name: p.name, domain: p.domain };
   if (r.status === 'failed') {
     notify('check_failed', {
-      project, title: `Check failed for ${p.name}`, text: r.error ?? 'No engine returned an answer.',
+      project, title: L(`Check failed for ${p.name}`, `${p.name}: kontrol başarısız oldu`), text: r.error ?? L('No engine returned an answer.', 'Hiçbir motor yanıt döndürmedi.'),
       data: { runId, trigger: r.trigger, failedJobs: r.failed_jobs, totalJobs: r.total_jobs },
     });
     return;
@@ -165,8 +176,8 @@ export function notifyAfterRun(runId: string): void {
   // A drop that is large, outside the margin of error and based on enough answers, at most once a week per project.
   if (before - now < DROP_POINTS || before - now < margin) return;
   notify('visibility_drop', {
-    project, title: `${p.name}: visibility down ${Math.round(before - now)} points`,
-    text: `Visibility over the last ${DROP_WINDOW_DAYS} days is ${Math.round(now)}, down from ${Math.round(before)} in the ${DROP_WINDOW_DAYS} days before.`,
+    project, title: L(`${p.name}: visibility down ${Math.round(before - now)} points`, `${p.name}: görünürlük ${Math.round(before - now)} puan düştü`),
+    text: L(`Visibility over the last ${DROP_WINDOW_DAYS} days is ${Math.round(now)}, down from ${Math.round(before)} in the ${DROP_WINDOW_DAYS} days before.`, `Son ${DROP_WINDOW_DAYS} günün görünürlüğü ${Math.round(now)}. Önceki ${DROP_WINDOW_DAYS} günde ${Math.round(before)} idi.`),
     data: { visibility: Math.round(now * 10) / 10, previous: Math.round(before * 10) / 10, answers: cur.n, previousAnswers: prev.n, days: DROP_WINDOW_DAYS },
     cooldown: { key: `${p.id}:visibility_drop`, days: DROP_WINDOW_DAYS },
   });

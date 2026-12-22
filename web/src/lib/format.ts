@@ -1,18 +1,23 @@
 // Number, date and delta formatting (the app's one way of writing metrics).
 // Every formatter returns '—' for null/undefined/NaN so callers never print "0" for missing data.
 import type { SentimentLabel } from '@shared/types';
+import { copy } from '@/content/copy';
+import { lang, locale } from './lang';
 
+const TR = lang === 'tr';
 export const DASH = '—';
 /** True minus sign (U+2212) for negative numbers. */
 export const MINUS = '−';
 
 const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+/** `38%`, in Turkish `%38`. */
+const withPct = (body: string) => (TR ? `%${body}` : `${body}%`);
 const signed = (n: number, body: string) => (n > 0 ? `+${body}` : n < 0 ? `${MINUS}${body}` : body);
 
-const intFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-const oneFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+const intFmt = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+const oneFmt = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
 /** Exactly one decimal (`4.0`), so values in one column line up (`#2.0` next to `#1.7`, `5.0%` next to `4.7%`). */
-const oneFixedFmt = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const oneFixedFmt = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 /**
  * Percent from a 0..1 ratio: no decimal at ≥10%, one decimal below (`38%`, `4.2%`, `5.0%`, `0%`).
@@ -21,11 +26,11 @@ const oneFixedFmt = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, m
 export function pct(value: number | null | undefined, opts: { from100?: boolean } = {}): string {
   if (!isNum(value)) return DASH;
   const p = opts.from100 ? value : value * 100;
-  if (p === 0) return '0%';
+  if (p === 0) return withPct('0');
   const abs = Math.abs(p);
   // Round first so 9.96 reads `10%`, not `10.0%`.
-  const body = Math.round(abs * 10) / 10 >= 10 ? intFmt.format(abs) : abs < 0.1 ? '<0.1' : oneFixedFmt.format(abs);
-  return `${p < 0 ? MINUS : ''}${body}%`;
+  const body = Math.round(abs * 10) / 10 >= 10 ? intFmt.format(abs) : oneFixedFmt.format(Math.max(abs, 0.1));
+  return `${p < 0 ? MINUS : ''}${abs < 0.1 ? '<' : ''}${withPct(body)}`;
 }
 
 /** Integer 0..100 score, no unit (`42`). */
@@ -38,12 +43,12 @@ export function num(value: number | null | undefined, opts: { compact?: boolean;
   if (!isNum(value)) return DASH;
   const abs = Math.abs(value);
   if (opts.compact && abs >= 10_000) {
-    const [div, unit] = abs >= 1e9 ? [1e9, 'B'] : abs >= 1e6 ? [1e6, 'M'] : [1e3, 'k'];
+    const [div, unit] = abs >= 1e9 ? [1e9, TR ? ' Mr' : 'B'] : abs >= 1e6 ? [1e6, TR ? ' Mn' : 'M'] : [1e3, TR ? ' B' : 'k'];
     const v = abs / div;
     const body = (v >= 100 ? intFmt : oneFmt).format(v) + unit;
     return value < 0 ? `${MINUS}${body}` : body;
   }
-  const f = opts.decimals != null ? new Intl.NumberFormat('en-US', { maximumFractionDigits: opts.decimals }) : intFmt;
+  const f = opts.decimals != null ? new Intl.NumberFormat(locale, { maximumFractionDigits: opts.decimals }) : intFmt;
   const body = f.format(abs);
   return value < 0 ? `${MINUS}${body}` : body;
 }
@@ -61,6 +66,7 @@ export function position(value: number | null | undefined): string {
 export function ordinal(n: number | null | undefined): string {
   if (!isNum(n) || n <= 0) return DASH;
   const v = Math.round(n);
+  if (TR) return `${v}.`;
   const s = v % 100 >= 11 && v % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][v % 10] ?? 'th');
   return `${v}${s}`;
 }
@@ -81,12 +87,12 @@ export function sentimentLabel(raw: number | null | undefined): SentimentLabel |
   return sentimentLabelFromScore(sentimentScore(raw));
 }
 
-export const SENTIMENT_NAMES: Record<SentimentLabel, string> = { positive: 'Positive', neutral: 'Neutral', negative: 'Negative' };
+export const SENTIMENT_NAMES: Record<SentimentLabel, string> = copy.labels.sentiment;
 
 /** Rounded percentage points with a correct unit (`1 pt`, `6 pts`); sign is the caller's job. */
 export function points(n: number): string {
   const v = Math.round(Math.abs(n));
-  return `${intFmt.format(v)} ${v === 1 ? 'pt' : 'pts'}`;
+  return `${intFmt.format(v)} ${TR ? 'puan' : v === 1 ? 'pt' : 'pts'}`;
 }
 
 // ---------- Deltas ----------
@@ -115,7 +121,7 @@ const EPS: Record<DeltaKind, number> = { score: 0.5, points: 0.5, ratioPoints: 0
 export function formatDelta(delta: number | null | undefined, kind: DeltaKind, opts: { invert?: boolean } = {}): DeltaView {
   if (!isNum(delta)) return { text: DASH, tone: 'neutral', direction: 'none' };
   if (Math.abs(delta) < EPS[kind]) {
-    return { text: kind === 'points' || kind === 'ratioPoints' ? '0 pts' : '0', tone: 'neutral', direction: 'flat' };
+    return { text: kind === 'points' || kind === 'ratioPoints' ? points(0) : '0', tone: 'neutral', direction: 'flat' };
   }
   const lowerIsBetter = kind === 'position' ? !opts.invert : !!opts.invert;
   const improving = lowerIsBetter ? delta < 0 : delta > 0;
@@ -127,18 +133,18 @@ export function formatDelta(delta: number | null | undefined, kind: DeltaKind, o
     case 'ratioPoints': body = points(abs * 100); break;
     case 'count': body = num(abs, { compact: true }); break;
     case 'position': body = oneFmt.format(abs); break;
-    case 'percent': body = `${intFmt.format(Math.round(abs))}%`; break;
+    case 'percent': body = withPct(intFmt.format(Math.round(abs))); break;
   }
   return { text: signed(delta, body), tone: improving ? 'good' : 'bad', direction: delta > 0 ? 'up' : 'down' };
 }
 
 // ---------- Time ----------
 
-const MONTH_DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-const MONTH_DAY_YEAR = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-const LOCAL_DATE = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
-const LOCAL_DATE_YEAR = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-const LOCAL_TIME = new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+const MONTH_DAY = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const MONTH_DAY_YEAR = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const LOCAL_DATE = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' });
+const LOCAL_DATE_YEAR = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', year: 'numeric' });
+const LOCAL_TIME = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: false });
 
 /** 'YYYY-MM-DD' → `Oct 14` (parsed as UTC so the label never shifts a day). */
 export function dayLabel(day: string | null | undefined, opts: { year?: boolean } = {}): string {
@@ -170,20 +176,20 @@ export function relativeTime(iso: string | null | undefined, now: number = Date.
   const t = new Date(iso).getTime();
   if (Number.isNaN(t)) return DASH;
   const s = Math.round((now - t) / 1000);
-  if (s < 45) return 'just now'; // includes small clock skew into the future
+  if (s < 45) return TR ? 'az önce' : 'just now'; // includes small clock skew into the future
   const m = Math.round(s / 60);
-  if (m < 60) return `${m}m ago`;
+  if (m < 60) return TR ? `${m} dk önce` : `${m}m ago`;
   const h = Math.round(m / 60);
-  if (h < 24) return `${h}h ago`;
+  if (h < 24) return TR ? `${h} sa önce` : `${h}h ago`;
   const d = Math.round(h / 24);
-  if (d < 7) return `${d}d ago`;
+  if (d < 7) return TR ? `${d} gün önce` : `${d}d ago`;
   return date(iso);
 }
 
 /** Milliseconds → `840 ms` / `2.4 s`. */
 export function duration(ms: number | null | undefined): string {
   if (!isNum(ms)) return DASH;
-  return ms < 1000 ? `${intFmt.format(ms)} ms` : `${oneFmt.format(ms / 1000)} s`;
+  return ms < 1000 ? `${intFmt.format(ms)} ms` : `${oneFmt.format(ms / 1000)} ${TR ? 'sn' : 's'}`;
 }
 
 /** Bytes → `1.2 KB`. */
@@ -196,8 +202,8 @@ export function bytes(n: number | null | undefined): string {
 
 // ---------- Money ----------
 
-const usdFmt = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const usdSmallFmt = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 });
+const usdFmt = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const usdSmallFmt = new Intl.NumberFormat(locale, { maximumSignificantDigits: 2 });
 
 /**
  * Estimated spend in USD: `$12.40`, `$0.18`, `<$0.01`, `$0.00`.
@@ -207,13 +213,9 @@ export function usd(value: number | null | undefined, opts: { precise?: boolean 
   if (!isNum(value)) return DASH;
   const abs = Math.abs(value);
   const sign = value < 0 ? MINUS : '';
-  if (abs === 0) return '$0.00';
+  if (abs === 0) return `$${usdFmt.format(0)}`;
   if (opts.precise && abs < 0.1) return `${sign}$${usdSmallFmt.format(abs)}`;
-  if (abs < 0.005) return `${sign}<$0.01`;
+  if (abs < 0.005) return `${sign}<$${usdFmt.format(0.01)}`;
   return `${sign}$${usdFmt.format(abs)}`;
 }
 
-/** Simple English plural: `plural(3, 'prompt')` → `3 prompts`. */
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${num(n)} ${n === 1 ? one : many}`;
-}

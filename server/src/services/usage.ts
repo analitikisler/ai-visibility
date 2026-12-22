@@ -3,6 +3,7 @@ import { all, daysAgo } from '../db/index.ts';
 import type { EngineId, UsageView } from '../../../shared/types.ts';
 import { ENGINES } from '../engines/catalog.ts';
 import { estimateCostUsd, PRICING_AS_OF, savingsFromCacheUsd } from '../engines/pricing.ts';
+import { locale } from '../lib/lang.ts';
 import { costSettings, monthSpendUsd, monthStart } from './cost.ts';
 
 interface Row {
@@ -74,7 +75,7 @@ export function getUsage(days: number): UsageView {
   return {
     range: { from, to, days },
     month: {
-      label: new Date(`${monthStart()}T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+      label: new Date(`${monthStart()}T00:00:00Z`).toLocaleDateString(locale(), { month: 'long', year: 'numeric', timeZone: 'UTC' }),
       spendUsd: r4(spent), budgetUsd: monthlyBudgetUsd, remainingUsd: r4(Math.max(0, monthlyBudgetUsd - spent)),
     },
     totals: {

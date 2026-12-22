@@ -29,7 +29,7 @@ export function LiveBadge({ engineName, className, tooltip = true }: { engineNam
       {copy.app.badges.live}
     </span>
   );
-  return tooltip ? <Tooltip content={fmt(copy.app.badges.liveTooltip, { engine: engineName ?? 'the engine' })}>{badge}</Tooltip> : badge;
+  return tooltip ? <Tooltip content={fmt(copy.app.badges.liveTooltip, { engine: engineName ?? copy.misc.engineInText })}>{badge}</Tooltip> : badge;
 }
 
 /** Picks SimulatedBadge or LiveBadge from an engine/answer `mode`. */

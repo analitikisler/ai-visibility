@@ -44,6 +44,8 @@ import type {
   SourcesView,
   UsageView,
 } from '@shared/types';
+import { copy, fmt } from '@/content/copy';
+import { lang } from '@/lib/lang';
 
 // ============================================================================
 // Fetch wrapper
@@ -68,7 +70,7 @@ export const isNotFound = (e: unknown) => isApiError(e) && e.status === 404;
 export function errorMessage(e: unknown): string {
   if (e instanceof ApiError) return e.message;
   if (e instanceof Error) return e.message;
-  return 'Unexpected error';
+  return copy.misc.unexpectedError;
 }
 
 type QueryValue = string | number | boolean | null | undefined;
@@ -89,7 +91,7 @@ export function toQuery(params?: QueryParams): string {
 const TIMEOUT_MS = 30_000;
 /** Audits, drafts, setup suggestions and log uploads wait on other sites or an engine, which the server allows well over 30s. */
 const SLOW_TIMEOUT_MS = 180_000;
-const UNREACHABLE = "Couldn't reach the ai visibility server. Check it's running, then try again.";
+const UNREACHABLE = copy.app.errors.server;
 
 async function request<T>(method: string, path: string, body?: unknown, opts: { text?: boolean; headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<T> {
   const ctrl = new AbortController();
@@ -103,13 +105,14 @@ async function request<T>(method: string, path: string, body?: unknown, opts: { 
       signal: ctrl.signal,
       headers: {
         ...(body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': opts.text ? 'text/plain' : 'application/json' }),
+        'X-Lang': lang, // the server writes findings, actions and errors in the interface's language
         ...opts.headers,
       },
       body: body === undefined ? undefined : opts.text ? String(body) : JSON.stringify(body),
     });
   } catch (e) {
     const aborted = e instanceof DOMException && e.name === 'AbortError';
-    throw new ApiError(aborted ? `The server took longer than ${timeoutMs / 1000}s to answer. Try again.` : UNREACHABLE, 0, path);
+    throw new ApiError(aborted ? fmt(copy.misc.serverSlow, { seconds: timeoutMs / 1000 }) : UNREACHABLE, 0, path);
   } finally {
     clearTimeout(timer);
   }
@@ -122,7 +125,7 @@ async function request<T>(method: string, path: string, body?: unknown, opts: { 
         : // No `{error}` body: a proxy answered (API down or restarting) or the server crashed. Plain words, code in brackets.
           res.status === 502 || res.status === 503 || res.status === 504
           ? UNREACHABLE
-          : `The server couldn't finish that request (HTTP ${res.status}). Try again.`;
+          : fmt(copy.misc.serverFailed, { status: res.status });
     throw new ApiError(msg, res.status, path);
   }
   return data as T;

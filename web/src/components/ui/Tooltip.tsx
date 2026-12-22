@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { portalRoot, useFloating, type Side } from './floating';
+import { copy, fmt } from '@/content/copy';
 
 export interface TooltipProps {
   content: ReactNode;
@@ -109,7 +110,7 @@ export function InfoTip({ term, content, title, label, side = 'top', className }
     >
       <button
         type="button"
-        aria-label={label ?? (term ? `About ${term.term}` : 'About this metric')}
+        aria-label={label ?? (term ? fmt(copy.misc.about, { term: term.term }) : copy.misc.aboutMetric)}
         className={cn('inline-flex size-4 items-center justify-center rounded-sm text-subtle transition-colors hover:text-text', className)}
       >
         <Info size={14} strokeWidth={1.75} aria-hidden />

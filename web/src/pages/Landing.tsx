@@ -6,7 +6,7 @@ import { AlertTriangle, ArrowRight, Check, CheckCircle2, ChevronDown, Download, 
 import type { EngineId } from '@shared/types';
 import { EngineGlyph, HeroAnswer, Logo, ModuleIcon, type ModuleIconName } from '@/components/art';
 import { DriverBars, Sparkline } from '@/components/charts';
-import { ThemeToggle } from '@/components/layout';
+import { LanguageMenu, ThemeToggle } from '@/components/layout';
 import { useQueryClient } from '@tanstack/react-query';
 import { Badge, Button, ButtonLink, Dot, Menu, ScoreRing, useToast, type ButtonSize, type ButtonVariant } from '@/components/ui';
 import { copy, fmt } from '@/content/copy';
@@ -15,6 +15,7 @@ import { field } from '@/cini/pano.js';
 import { cn } from '@/lib/cn';
 import { AGENT_CATEGORY_COLORS } from '@/lib/colors';
 import { ENGINES } from '@/lib/engines';
+import { pct } from '@/lib/format';
 
 const L = copy.landing;
 const MODULES: { id: ModuleIconName; anchor: string }[] = [
@@ -131,13 +132,14 @@ function TopNav() {
           ))}
         </ul>
         <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+          <LanguageMenu />
           <ThemeToggle />
           <span className="hidden sm:inline-flex">
             <OpenDemoButton label={L.nav.cta} variant="ghost" />
           </span>
-          {/* Below 360px the logo, theme toggle, this button and the menu don't fit one row: the button
+          {/* Below 420px the logo, language and theme buttons, this button and the menu don't fit one row: the button
               moves into the menu (the hero's own buttons sit right under the header). */}
-          <ButtonLink to={L.hero.secondaryCta.href} variant="primary" className="max-[360px]:hidden">
+          <ButtonLink to={L.hero.secondaryCta.href} variant="primary" className="max-[420px]:hidden">
             {L.hero.secondaryCta.label}
           </ButtonLink>
           <div className="md:hidden">
@@ -269,7 +271,7 @@ function MonitorVignette() {
         <div className="flex items-baseline gap-2">
           <span className="font-display font-heading text-4xl leading-10 tracking-[-0.012em] text-strong tnum">42</span>
           <span className="text-lg text-muted-foreground">/100</span>
-          <span className="ml-1 inline-flex h-5 items-center rounded-sm border border-ok/40 bg-ok-soft px-1 font-mono text-2xs font-medium text-ok">+6 pts</span>
+          <span className="ml-1 inline-flex h-5 items-center rounded-sm border border-ok/40 bg-ok-soft px-1 font-mono text-2xs font-medium text-ok">{copy.misc.hero.delta}</span>
         </div>
         <Sparkline values={[0.31, 0.33, 0.32, 0.35, 0.34, 0.38, 0.37, 0.4, 0.42]} width={112} height={36} domain={[0.25, 0.45]} area />
       </div>
@@ -283,7 +285,7 @@ function MonitorVignette() {
             <span className="h-1.5 overflow-hidden rounded-xs bg-well">
               <span className="block h-full" style={{ width: `${r.v * 100 * 1.6}%`, background: ENGINES[r.id].color }} />
             </span>
-            <span className="text-right font-mono text-text tnum">{Math.round(r.v * 100)}%</span>
+            <span className="text-right font-mono text-text tnum">{pct(r.v)}</span>
           </li>
         ))}
       </ul>
@@ -307,7 +309,8 @@ function DiagnoseVignette() {
 
 function ActVignette() {
   const E = copy.recommendations.drafts.editor;
-  const lines = [`# ${L.vignette.brand}`, `> ${L.vignette.summary}`, '', '## Product', '- [Pricing](https://example.com/pricing): Plans and prices', '- [Docs](https://example.com/docs): Setup guides'];
+  const T = copy.misc.llmsSample;
+  const lines = [`# ${L.vignette.brand}`, `> ${L.vignette.summary}`, '', `## ${T.product}`, `- [${T.pricing}](https://example.com/pricing): ${T.pricingNote}`, `- [${T.docs}](https://example.com/docs): ${T.docsNote}`];
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2">

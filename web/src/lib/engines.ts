@@ -46,7 +46,7 @@ export function describeEngineError(raw: string | null | undefined, engine?: Eng
   const text = (raw ?? '').replace(/^\d+ of \d+ jobs failed:\s*/, '');
   const m = /^([a-z]+):\s*/.exec(text);
   const id = engine ?? (m && isEngineId(m[1]) ? m[1] : undefined);
-  const name = id ? engineName(id) : 'The engine';
+  const name = id ? engineName(id) : copy.misc.theEngine;
   const status = Number(/HTTP (\d{3})/.exec(text)?.[1] ?? 0) || null;
   // Server stores "HTTP 401 · invalid_api_key — message"; older rows may hold raw JSON bodies.
   const code = /HTTP \d{3} · ([\w.-]+)/.exec(text)?.[1] ?? /"(?:code|type)"\s*:\s*"([^"]+)"/.exec(text)?.[1] ?? null;

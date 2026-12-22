@@ -5,6 +5,7 @@ import { AppLayout, ProjectGate, type RouteHandle } from '@/components/layout';
 import { Spinner } from '@/components/ui';
 import NotFoundPage from './pages/NotFound';
 import RouteError from './pages/RouteError';
+import { copy } from '@/content/copy';
 
 /** Lazy route props for a page module with a default export. */
 const page = (load: () => Promise<{ default: ComponentType }>) => ({
@@ -20,7 +21,7 @@ const routes: RouteObject[] = [
     errorElement: <RouteError />,
     hydrateFallbackElement: (
       <div className="flex min-h-dvh items-center justify-center bg-bg text-subtle">
-        <Spinner size={20} label="Loading" />
+        <Spinner size={20} label={copy.misc.loading} />
       </div>
     ),
     children: [

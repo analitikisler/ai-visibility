@@ -4,6 +4,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import type { EngineId } from '@shared/types';
 import { EngineGlyph } from './EngineGlyph';
+import { copy, fmt } from '@/content/copy';
 
 export interface HeroAnswerProps {
   /** Brand named (and highlighted) in the answer. */
@@ -218,14 +219,16 @@ const ArrowUpRight = () => (
   </svg>
 );
 
+const H = copy.misc.hero;
+
 /** Landing hero: an AI answer card (~560 × 420) where the brand is named first and highlighted. */
 export function HeroAnswer({
-  brand = 'Your brand',
+  brand = H.brand,
   prompt = 'What’s the best CRM for a 20-person startup?',
   className,
 }: HeroAnswerProps) {
   return (
-    <div className={className} style={s.root} role="img" aria-label={`Example AI answer that recommends ${brand} first`}>
+    <div className={className} style={s.root} role="img" aria-label={fmt(H.aria, { brand })}>
       <div style={s.card} aria-hidden="true">
         <div style={s.tabs}>
           {TABS.map((t, i) => (
@@ -243,14 +246,14 @@ export function HeroAnswer({
             <EngineGlyph engine="chatgpt" size={16} />
             ChatGPT
           </div>
-          <p style={s.lead}>For a team that size, three tools come up again and again:</p>
+          <p style={s.lead}>{H.lead}</p>
 
           <ol style={s.list}>
             <li style={s.item}>
               <span style={s.rank}>1.</span>
               <span>
                 <mark style={s.mark}>{brand}</mark>
-                <span style={s.muted}> is the most recommended: quick setup and pricing that grows with the team.</span>
+                <span style={s.muted}>{H.first}</span>
                 <Cite n={1} />
                 <Cite n={2} />
               </span>
@@ -259,7 +262,7 @@ export function HeroAnswer({
               <span style={s.rank}>2.</span>
               <span>
                 <Rival color="var(--color-data-cat-2)">Northwind</Rival>
-                <span style={s.muted}> has deep reporting, with a steeper learning curve.</span>
+                <span style={s.muted}>{H.second}</span>
                 <Cite n={3} />
               </span>
             </li>
@@ -267,14 +270,14 @@ export function HeroAnswer({
               <span style={s.rank}>3.</span>
               <span>
                 <Rival color="var(--color-data-cat-3)">Acme</Rival>
-                <span style={s.muted}> is flexible, but key features sit on higher tiers.</span>
+                <span style={s.muted}>{H.third}</span>
                 <Cite n={2} />
               </span>
             </li>
           </ol>
 
           <div style={s.sources}>
-            <span style={{ ...s.overline, marginRight: 4 }}>Sources</span>
+            <span style={{ ...s.overline, marginRight: 4 }}>{H.sources}</span>
             {['g2.com', 'reddit.com', 'capterra.com'].map((d, i) => (
               <span key={d} style={s.pill}>
                 <span style={s.pillNum}>{i + 1}</span>
@@ -287,14 +290,14 @@ export function HeroAnswer({
 
       <div style={s.score} aria-hidden="true">
         <div>
-          <div style={s.overline}>Visibility</div>
+          <div style={s.overline}>{H.visibility}</div>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
             <span style={s.value}>
               42<span style={s.unit}>/100</span>
             </span>
             <span style={s.delta}>
               <ArrowUpRight />
-              +6 pts
+              {H.delta}
             </span>
           </div>
         </div>

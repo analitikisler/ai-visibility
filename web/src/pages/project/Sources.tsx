@@ -40,6 +40,7 @@ import { SOURCE_TYPE_COLORS } from '@/lib/colors';
 import { ENGINE_IDS, ENGINES, isEngineId } from '@/lib/engines';
 import { useFilterSearch, useFilters } from '@/lib/filters';
 import { dayLabel, num, pct } from '@/lib/format';
+import { fold, lower } from '@/lib/lang';
 
 
 /** Engines in canonical order (ChatGPT, Claude, Gemini…) so the marks line up row to row. */
@@ -138,7 +139,7 @@ function GapCard({ gaps, onPick }: { gaps: SourceStat[]; onPick: (domain: string
                   </button>
                   <span className="flex items-center gap-3 font-mono text-xs tnum">
                     <span className="text-muted-foreground">
-                      {num(g.citations)} {copy.metrics.citations.toLowerCase()}
+                      {num(g.citations)} {lower(copy.metrics.citations)}
                     </span>
                     <span className="text-warn sm:w-36 sm:text-right">{fmt(S.gapRate, { rate: pct(g.brandMentionedRate) })}</span>
                   </span>
@@ -249,8 +250,8 @@ function DomainTable({ view, focus, setFocus }: { view: SourcesView; focus: stri
   const compName = (id: string | null) => project.competitors.find((c) => c.id === id)?.name;
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return view.sources.filter((s) => (tab === 'all' || s.sourceType === tab) && (!q || s.domain.includes(q) || s.sampleUrls.some((u) => u.title.toLowerCase().includes(q))));
+    const q = fold(query.trim());
+    return view.sources.filter((s) => (tab === 'all' || s.sourceType === tab) && (!q || s.domain.includes(q) || s.sampleUrls.some((u) => fold(u.title).includes(q))));
   }, [view.sources, tab, query]);
   const { rows, sortProps } = useSort(
     filtered,

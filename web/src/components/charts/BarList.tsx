@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { cn } from '@/lib/cn';
 import { formatValue, type ValueFormat } from './common';
+import { copy, fmt } from '@/content/copy';
 
 export interface BarListItem {
   key: string;
@@ -39,7 +40,7 @@ export interface BarListProps {
 }
 
 /** Ranked horizontal bars with ink labels and mono values (sources, agents, pages, engines). */
-export function BarList({ items, format = 'number', max, limit, labelHeader, valueHeader, empty = 'Nothing to show yet', className }: BarListProps) {
+export function BarList({ items, format = 'number', max, limit, labelHeader, valueHeader, empty = copy.misc.nothingYet, className }: BarListProps) {
   const [expanded, setExpanded] = useState(false);
   if (items.length === 0) return <p className="py-6 text-center text-[13px] text-subtle">{empty}</p>;
   const top = max ?? Math.max(...items.map((i) => i.value), 0);
@@ -95,7 +96,7 @@ export function BarList({ items, format = 'number', max, limit, labelHeader, val
       </ul>
       {limit && items.length > limit && (
         <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1 px-2 text-xs font-medium text-link hover:underline">
-          {expanded ? 'Show less' : `Show all ${items.length}`}
+          {expanded ? copy.common.showLess : fmt(copy.misc.showAll, { count: items.length })}
         </button>
       )}
     </div>

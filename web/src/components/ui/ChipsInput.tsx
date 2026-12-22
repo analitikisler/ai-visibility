@@ -2,6 +2,7 @@ import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNo
 import { X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { Field } from './Field';
+import { copy, fmt } from '@/content/copy';
 
 export interface ChipsInputProps {
   values: string[];
@@ -95,7 +96,7 @@ export function ChipsInput({ values, onChange, label, hint, error, hideLabel, pl
                   e.stopPropagation();
                   remove(i);
                 }}
-                aria-label={`Remove ${v}`}
+                aria-label={fmt(copy.misc.removeItem, { name: v })}
                 className="inline-flex size-5 items-center justify-center rounded-sm text-subtle transition-colors hover:bg-surface hover:text-text"
               >
                 <X size={12} strokeWidth={2} aria-hidden />

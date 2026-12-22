@@ -45,7 +45,7 @@ export function PageHeader({ title, subtitle, actions, breadcrumbs, titleAddon, 
     <header className={cn('mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between', className)}>
       <div className="min-w-0">
         {breadcrumbs && breadcrumbs.length > 0 && (
-          <nav aria-label="Breadcrumb" className="mb-2">
+          <nav aria-label={copy.misc.breadcrumb} className="mb-2">
             <ol className="flex flex-wrap items-center gap-1 text-xs text-subtle">
               {breadcrumbs.map((c, i) => (
                 <Fragment key={i}>
