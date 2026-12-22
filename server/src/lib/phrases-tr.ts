@@ -53,7 +53,25 @@ const PHRASES: Phrase[] = [
   [/^Invalid URL$/i, 'geçersiz adres'],
   [/^Can't audit this URL: (.+)$/, (rest) => `Bu adres denetlenemez: ${phraseTr(rest)}`],
   [/^Can't use this webhook URL: (.+)$/, (rest) => `Bu webhook adresi kullanılamaz: ${phraseTr(rest)}`],
-  [/^Invalid (?:input|query): (.+)$/, 'Geçersiz veri: $1'],
+  // Validation (zod's own texts first; "Invalid input: field: reason; field: reason" lists several).
+  [/^Invalid input: expected \w+, received (?:undefined|null)$/, 'zorunlu alan boş'],
+  [/^Invalid input: expected \w+, received \w+$/, 'değerin türü yanlış'],
+  [/^Invalid input$/, 'geçersiz değer'],
+  [/^Invalid option: expected .+$/, 'geçersiz seçenek'],
+  [/^Too small: expected string to have >=1 characters?$/, 'boş bırakılamaz'],
+  [/^Too small: expected string to have >=?(\d+) characters?$/, 'en az $1 karakter olmalı'],
+  [/^Too big: expected string to have <=?(\d+) characters?$/, 'en fazla $1 karakter olabilir'],
+  [/^Too small: expected array to have >=?(\d+) items?$/, 'en az $1 öğe olmalı'],
+  [/^Too big: expected array to have <=?(\d+) items?$/, 'en fazla $1 öğe olabilir'],
+  [/^Too small: expected (?:number|int) to be >=?(\S+)$/, 'en az $1 olmalı'],
+  [/^Too big: expected (?:number|int) to be <=?(\S+)$/, 'en fazla $1 olabilir'],
+  [/^must be a domain like acme\.com$/, 'acme.com gibi bir alan adı olmalı'],
+  [/^must be a hex color like (\S+)$/, '$1 gibi bir renk kodu olmalı'],
+  [/^invalid model id$/, 'geçersiz model adı'],
+  [/^Invalid (?:input|query): (.+)$/, (rest) => `Geçersiz veri: ${rest.split('; ').map((part) => {
+    const m = /^([\w.]+): (.+)$/.exec(part);
+    return m ? `${m[1]}: ${phraseTr(m[2]!)}` : phraseTr(part);
+  }).join('; ')}`],
   [/^Invalid JSON body$/, 'Geçersiz JSON'],
   [/^The demo project is simulated by design$/, 'Demo projesi simülasyonla çalışır'],
   [/^A check is running\. Try again when it finishes$/, 'Bir kontrol sürüyor. Bitince yeniden deneyin'],
@@ -78,7 +96,8 @@ export function phraseTr(text: string): string {
     const m = re.exec(text);
     if (m) return typeof tr === 'function' ? tr(...m.slice(1)) : tr.replace(/\$(\d)/g, (_, n: string) => m[Number(n)] ?? '');
   }
-  return text;
+  // Several reasons in one text.
+  return text.includes('; ') ? text.split('; ').map(phraseTr).join('; ') : text;
 }
 
 /** The text in the reader's language. */

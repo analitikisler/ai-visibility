@@ -51,7 +51,9 @@ Every feature works end-to-end in **simulated mode** and switches to **live mode
 - Web: `web/src/content/copy.ts` holds the English text (`en`) and `web/src/content/tr/*` the Turkish, laid over it by `overlay()`. New text goes in both; `server/test/copy.test.ts` fails on a missing translation, a lost placeholder or wrong punctuation. The language is fixed at page load (`web/src/lib/lang.ts`): the reader's saved choice, else the browser's language, else English. Switching reloads the page. Numbers and dates follow it through `lib/format.ts`.
 - Server: the web app sends `X-Lang`; text written for a request uses `L(en, tr)` from `server/src/lib/lang.ts`. Work outside a request uses English unless wrapped in `withLang()`; notifications use the project's language.
 - Stored text: events and errors are stored in English and translated when shown (`lib/phrases-tr.ts`), so a new event or error text needs a pattern there. Audits store their checks in both languages; audits made before this have English only. Actions saved as done keep the language they were saved in.
-- Not translated: agents' ids, code snippets, engine answers, and drafts written from a template without an API key (always English). Drafts written by a model follow `project.language`.
+- Drafts follow `project.language`, not the interface: `createDraft()` runs the templates in `withLang()` (Turkish for Turkish projects, English for every other language), and a model writes in any project language.
+- Engine errors are stored in English; `describeEngineError()` (`web/src/lib/engines.ts`) explains them in the reader's language. A provider's own wording is quoted as is.
+- Not translated: agents' ids, code snippets and engine answers.
 
 ## Module interfaces
 - `server/src/lib/llm.ts` → `hasLlm()`, `llmComplete({system,prompt,json,maxTokens,engine}) → Promise<LlmResult|null>` (null ⇒ caller falls back to templates).

@@ -79,6 +79,13 @@ export const app = {
       serverError: '{engine} tarafında bir sorun çıktı. Kontrolü daha sonra yeniden deneyin.',
       timeout: '{engine} zamanında yanıt vermedi. Kontrolü daha sonra yeniden deneyin.',
       generic: '{engine} yanıt döndürmedi.',
+      budget: 'Aylık bütçe dolduğu için {engine} motoruna sorulmadı. Bütçeyi Çalışma alanı ayarları’ndan artırın.',
+      empty: '{engine} boş yanıt döndürdü. Kontrolü daha sonra yeniden deneyin.',
+      declined: '{engine} bu soruyu yanıtlamayı reddetti.',
+      network: '{engine} motoruna ulaşılamadı. Sunucunun internet bağlantısını denetleyip yeniden deneyin.',
+      batch: '{engine} toplu kontrol için sonuç döndürmedi. Kontrolü yeniden başlatın.',
+      promptDeleted: 'Soru, {engine} yanıt vermeden önce silindi.',
+      interrupted: 'Kontrol yarıda kesildi. Yeniden başlatın.',
     },
     errors: {
       generic: { title: 'Bu sayfa yüklenemedi', body: 'Sunucu zamanında yanıt vermedi. Bağlantınızı denetleyip yeniden deneyin.', cta: 'Yeniden dene' },
