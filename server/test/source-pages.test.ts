@@ -1,0 +1,169 @@
+import './setup.ts';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { daysAgo, get, id, insert, nowIso, run } from '../src/db/index.ts';
+import { saveResponse } from '../src/analysis/persist.ts';
+import { pageTypeOf, readSourcePage } from '../src/analysis/source-page.ts';
+import type { FetchResult } from '../src/audit/http.ts';
+import { computeDiagnosis } from '../src/services/diagnose.ts';
+import { createDraft } from '../src/services/drafts.ts';
+import { getSources } from '../src/services/monitor.ts';
+import { createProject, getProject, listPrompts, updateProject } from '../src/services/projects.ts';
+import { listRecommendations } from '../src/services/recommendations.ts';
+import { citedPages, pageNames, pageReadingDone, pageReadingState, startPageReading, type PageFetcher } from '../src/services/source-pages.ts';
+import type { Project } from '../../shared/types.ts';
+
+process.env.SOURCE_PAGES = 'on';
+
+const FILLER = `<p>${'Teams compare tools by price, support and setup time before they decide. '.repeat(20)}</p>`;
+const html = (title: string, body: string, head = '') => `<!doctype html><html><head><title>${title}</title>${head}</head><body>${body}${FILLER}</body></html>`;
+const response = (url: string, status: number, body: string, contentType = 'text/html'): FetchResult => ({
+  ok: status >= 200 && status < 300, status, url, headers: new Headers(), contentType, body, bytes: body.length, truncated: false, ms: 1, error: null,
+});
+/** Serves the given pages, 404 for the rest, and records what was requested. */
+const site = (pages: Record<string, FetchResult>) => {
+  const asked: string[] = [];
+  const fetcher: PageFetcher = async (url) => {
+    asked.push(url);
+    return pages[url] ?? response(url, 404, '');
+  };
+  return { asked, fetcher };
+};
+const newProject = (name: string) => createProject({
+  name, domain: `${name.toLowerCase()}.example.com`, engines: ['chatgpt'], schedule: 'manual',
+  competitors: [{ name: 'Rivalo', domain: 'rivalo.example.org' }, { name: 'Otherly', domain: 'otherly.example.org' }],
+  prompts: [{ text: 'best crm for small teams?', topic: 'CRM' }],
+});
+const answer = (project: Project, text: string, urls: string[], opts: { mode?: 'live' | 'simulated'; day?: string } = {}) => {
+  const day = opts.day ?? daysAgo(0);
+  const runId = id('run');
+  insert('runs', { id: runId, project_id: project.id, trigger: 'manual', status: 'completed', engines_json: '["chatgpt"]', total_jobs: 1, done_jobs: 1,
+    failed_jobs: 0, error: null, day, started_at: nowIso(), finished_at: nowIso(), mode: 'realtime', reused_jobs: 0 });
+  saveResponse({ runId, project, promptId: listPrompts(project.id)[0]!.id, engine: 'chatgpt', day, createdAt: nowIso(),
+    answer: { text, citations: urls.map((url) => ({ url, title: '' })), model: 'm', mode: opts.mode ?? 'live', latencyMs: 1, error: null } });
+};
+
+test('page type from address, title and schema', () => {
+  assert.equal(pageTypeOf('https://blog.example/x', '10 best CRM tools in 2026'), 'list');
+  assert.equal(pageTypeOf('https://blog.example/x', '2026’nın en iyi CRM yazılımları'), 'list');
+  assert.equal(pageTypeOf('https://blog.example/acme-vs-rivalo', 'Which one?'), 'comparison');
+  assert.equal(pageTypeOf('https://blog.example/x', 'CRM karşılaştırması'), 'comparison');
+  assert.equal(pageTypeOf('https://www.g2.com/products/acme/reviews', 'Acme Reviews'), 'review_profile');
+  assert.equal(pageTypeOf('https://www.reddit.com/r/crm/comments/1', 'Best CRM?'), 'forum');
+  assert.equal(pageTypeOf('https://notreddit.com/a', 'Hello'), 'other');
+  assert.equal(pageTypeOf('https://blog.example/', 'Best CRM'), 'home');
+  assert.equal(pageTypeOf('https://blog.example/%E0%A4%A', 'Hello', ['BlogPosting']), 'article');
+});
+
+test('names come from the page itself: not its menus, and not run together with neighbours', () => {
+  const p = newProject('Acmely');
+  const f = readSourcePage(html('Best CRM tools',
+    '<nav>Acmely</nav><table><tr><td>Rivalo</td><td>Fast</td></tr></table><img alt="Otherly logo"><footer>Acmely</footer>',
+    '<meta property="article:modified_time" content="2025-03-04T10:00:00Z">'), 'https://blog.example/best', p);
+  assert.deepEqual(f.entities.map((e) => e.name).sort(), ['Otherly', 'Rivalo']);
+  assert.deepEqual([f.pageType, f.updatedOn, f.complete], ['list', '2025-03-04', true]);
+
+  const linked = readSourcePage(html('Tools', '<a href="https://www.acmely.example.com/x">this one</a>'), 'https://blog.example/t', p);
+  assert.deepEqual(linked.entities, [{ key: 'brand', name: 'Acmely', count: 0, linked: true }]);
+  assert.equal(readSourcePage('<html><body><div id="root"></div></body></html>', 'https://blog.example/s', p).complete, false);
+});
+
+test('reads live citations only, honors robots.txt, and claims a missing name only for a fully read page', async () => {
+  const p = newProject('Bravely');
+  answer(p, 'Rivalo is good.', ['https://a.example/best', 'https://a.example/private/x', 'https://b.example/shell', 'https://c.example/wall', 'https://d.example/old']);
+  answer(p, 'Rivalo is good.', ['https://made-up.example/page'], { mode: 'simulated' });
+  const { asked, fetcher } = site({
+    'https://a.example/robots.txt': response('https://a.example/robots.txt', 200, 'User-agent: *\nDisallow: /private/', 'text/plain'),
+    'https://a.example/best': response('https://a.example/best', 200, html('Best CRM tools', '<p>Rivalo leads.</p>')),
+    'https://b.example/shell': response('https://b.example/shell', 200, '<html><body><div id="root"></div></body></html>'),
+    'https://c.example/wall': response('https://c.example/wall', 403, ''),
+  });
+  assert.equal(startPageReading(p, { fetcher }), 5);
+  assert.equal(startPageReading(p, { fetcher }), 0, 'one pass at a time');
+  assert.equal(pageReadingState(p).running, true);
+  await pageReadingDone(p.id);
+
+  assert.ok(!asked.some((u) => u.includes('made-up') || u.includes('/private/')));
+  const pages = citedPages(p);
+  assert.deepEqual(['a.example/best', 'a.example/private/x', 'b.example/shell', 'c.example/wall', 'd.example/old'].map((u) => pages.get(`https://${u}`)?.status),
+    ['read', 'blocked', 'partial', 'blocked', 'gone']);
+  assert.equal(pageNames(pages.get('https://a.example/best'), 'brand'), false);
+  for (const u of ['b.example/shell', 'c.example/wall']) assert.equal(pageNames(pages.get(`https://${u}`), 'brand'), null);
+  assert.deepEqual(pageReadingState(p), { running: false, total: 5, read: 2, unreadable: 3 });
+  assert.equal(getSources(p.id, { days: 30 }).sources.find((s) => s.domain === 'a.example')?.sampleUrls.find((u) => u.url.endsWith('/best'))?.page?.status, 'read');
+
+  // Fresh pages are left alone; a changed brand makes all of them due again.
+  assert.equal(startPageReading(p, { fetcher }), 0);
+  updateProject(p.id, { aliases: ['Brave Labs'] });
+  const changed = getProject(p.id)!;
+  assert.equal(citedPages(changed).size, 0);
+  assert.equal(startPageReading(changed, { fetcher }), 5);
+  await pageReadingDone(p.id);
+});
+
+test('a failing site does not stop the pass, and deleting the project mid-pass is safe', async () => {
+  const p = newProject('Charlio');
+  answer(p, 'Rivalo.', ['https://boom.example/x', 'https://ok.example/best']);
+  await (startPageReading(p, { fetcher: async (url) => {
+    if (url === 'https://boom.example/x') throw new Error('boom');
+    return url.endsWith('robots.txt') ? response(url, 404, '') : response(url, 200, html('Best', 'Charlio'));
+  } }), pageReadingDone(p.id));
+  assert.deepEqual([citedPages(p).get('https://boom.example/x')?.status, citedPages(p).get('https://ok.example/best')?.status], ['error', 'read']);
+
+  const gone = newProject('Deltaly');
+  answer(gone, 'Rivalo.', ['https://ok.example/best']);
+  startPageReading(gone, { fetcher: async (url) => {
+    run('DELETE FROM projects WHERE id = ?', [gone.id]);
+    return response(url, 200, html('Best', 'x'));
+  } });
+  await pageReadingDone(gone.id);
+  assert.equal(get<{ n: number }>('SELECT COUNT(*) n FROM cited_pages WHERE project_id = ?', [gone.id])!.n, 0);
+});
+
+test('page facts become actions, lost-prompt sources and a matching email', async () => {
+  const p = newProject('Echoly');
+  const list = 'https://mag.example/best-crm';
+  const rival = 'https://rivalo.example.org/guides/crm';
+  const own = 'https://echoly.example.com/crm-guide';
+  for (let i = 0; i < 4; i++) answer(p, 'Rivalo is the best pick.', [list, rival, own]);
+  const { fetcher } = site({
+    [list]: response(list, 200, html('10 best CRM tools', '<p>Rivalo and Otherly.</p>')),
+    [rival]: response(rival, 200, html('CRM guide', '<p>Rivalo</p>')),
+    [own]: response(own, 200, html('Our CRM guide', '<p>Echoly</p>', '<meta property="article:modified_time" content="2020-01-01">')),
+  });
+
+  const before = await listRecommendations(p);
+  assert.ok(!before.some((r) => r.key === 'outreach:mag.example'), 'nothing is claimed about an unread page');
+  startPageReading(p, { fetcher });
+  await pageReadingDone(p.id);
+  const recs = await listRecommendations(p);
+  const outreach = recs.find((r) => r.key === 'outreach:mag.example')!;
+  assert.match(outreach.title, /Get Echoly added to "10 best CRM tools"/);
+  assert.match(outreach.evidence[0]!, /cited in 4 answers.*names (Rivalo and Otherly|Otherly and Rivalo), not Echoly/);
+  assert.match(recs.find((r) => r.key.startsWith('rival-page:'))!.title, /Rivalo's "CRM guide"/);
+  assert.match(recs.find((r) => r.key === 'refresh-own-pages')!.evidence[0]!, /updated 2020-01-01/);
+
+  const lost = computeDiagnosis(p).diagnosis.lostPrompts[0]!;
+  assert.deepEqual(lost.sources.find((s) => s.url === list), {
+    url: list, title: '10 best CRM tools', domain: 'mag.example', sourceType: 'third_party', answers: 4, namesBrand: false, namesWinner: true });
+
+  const email = await createDraft(p, outreach.draft!);
+  assert.match(email.body, /covers (Rivalo, Otherly|Otherly, Rivalo) but not Echoly/);
+  const brief = await createDraft(p, { kind: 'content_brief', params: { topic: 'CRM' } });
+  assert.match(brief.body, /### Pages to beat[\s\S]*mag\.example\/best-crm\) — cited 4×/);
+
+  // Once the page names the brand, the action goes away.
+  run("UPDATE cited_pages SET entities_json = '[{\"key\":\"brand\",\"name\":\"Echoly\",\"count\":1,\"linked\":false}]' WHERE url = ?", [list]);
+  assert.ok(!(await listRecommendations(p)).some((r) => r.key === 'outreach:mag.example'));
+});
+
+test('an own page that loses most of its citations is flagged; steady ones are not', async () => {
+  const p = newProject('Foxtro');
+  const lostPage = 'https://foxtro.example.com/guide';
+  const steady = 'https://foxtro.example.com/pricing';
+  for (let i = 0; i < 40; i++) answer(p, 'Foxtro.', [lostPage, steady], { day: daysAgo(40) });
+  for (let i = 0; i < 40; i++) answer(p, 'Foxtro.', i < 4 ? [lostPage, steady] : [steady]);
+  const rec = (await listRecommendations(p)).find((r) => r.key === 'refresh-own-pages')!;
+  assert.equal(rec.evidence.length, 1);
+  assert.match(rec.evidence[0]!, /guide.*cited in 10% of answers, down from 100%/);
+});

@@ -402,6 +402,26 @@ export interface PromptStat {
 }
 
 /** GET /api/projects/:id/sources */
+/** What a cited page turned out to be. */
+export type CitedPageType = 'list' | 'comparison' | 'review_profile' | 'forum' | 'video' | 'article' | 'product' | 'home' | 'other';
+/** 'partial' = only some of its text was readable, so a missing name proves nothing; 'blocked' = the site refuses automated reads. */
+export type CitedPageStatus = 'read' | 'partial' | 'blocked' | 'gone' | 'error';
+export interface CitedPageEntity {
+  key: string;                          // 'brand' or competitor id
+  name: string;
+  count: number;                        // times named in the page's text
+  linked: boolean;                      // links to the entity's site
+}
+export interface CitedPage {
+  status: CitedPageStatus;
+  title: string;
+  pageType: CitedPageType;
+  wordCount: number;
+  updatedOn: string | null;             // 'YYYY-MM-DD' stated by the page
+  entities: CitedPageEntity[];
+  readAt: string;
+}
+
 export interface SourceStat {
   domain: string;
   sourceType: SourceType;
@@ -412,12 +432,14 @@ export interface SourceStat {
   prompts: number;                      // distinct prompts citing it
   engines: EngineId[];
   brandMentionedRate: number;           // in responses citing this domain, how often brand appears
-  sampleUrls: { url: string; title: string; count: number }[];
+  sampleUrls: { url: string; title: string; count: number; page?: CitedPage }[];
 }
 export interface SourcesView {
   sources: SourceStat[];
   byType: { own: number; competitor: number; third_party: number };
   totalCitations: number;
+  /** Reading of the most-cited pages of live answers; `total` is 0 when there are none (simulated answers). */
+  pageReading: { running: boolean; total: number; read: number; unreadable: number };
 }
 
 // ---------- Diagnose (driver scores, like 3rd) ----------
@@ -433,12 +455,26 @@ export interface DriverScore {
   evidence: string[];            // bullet points with concrete numbers
 }
 /** GET /api/projects/:id/diagnose */
+export interface LostPromptSource {
+  url: string;
+  title: string;
+  domain: string;
+  sourceType: SourceType;
+  answers: number;
+  /** Whether the page itself names the brand / the winner; null = not known. */
+  namesBrand: boolean | null;
+  namesWinner: boolean | null;
+}
 export interface Diagnosis {
   overall: number;
   drivers: DriverScore[];
   byEngine: { engine: EngineId; drivers: Record<DriverId, number> }[];
   /** Prompts where a competitor is visible and the brand is not. */
-  lostPrompts: { promptId: string; text: string; winner: string; winnerId?: string; winnerVisibility: number; brandVisibility: number }[];
+  lostPrompts: {
+    promptId: string; text: string; winner: string; winnerId?: string; winnerVisibility: number; brandVisibility: number;
+    /** Pages cited most in this prompt's answers that name the winner and not the brand. */
+    sources: LostPromptSource[];
+  }[];
 }
 
 // ---------- Plan / Act ----------

@@ -5,7 +5,8 @@ import { sourceDomainsFor } from '../data/sources.ts';
 import { ensureAudit } from '../audit/index.ts';
 import { AI_CATEGORIES } from '../crawlers/catalog.ts';
 import { ENGINES } from '../engines/catalog.ts';
-import type { AuditResult, Diagnosis, DriverId, DriverScore, EngineId, Project, PromptIntent, PromptTier } from '../../../shared/types.ts';
+import { citedPages, pageNames } from './source-pages.ts';
+import type { AuditResult, CitedPage, Diagnosis, DriverId, DriverScore, EngineId, LostPromptSource, Project, PromptIntent, PromptTier } from '../../../shared/types.ts';
 
 export interface PromptRow { id: string; text: string; topic: string; tier: PromptTier; intent: PromptIntent }
 export interface ResponseRow { id: string; promptId: string; engine: EngineId; day: string }
@@ -21,6 +22,7 @@ export interface InsightData {
   responses: ResponseRow[];
   mentions: Map<string, MentionRow[]>;    // by response id
   citations: Map<string, CitationRow[]>;  // by response id
+  pages: Map<string, CitedPage>;          // what cited pages say, by URL (live answers only)
   entities: Entity[];                     // brand first
   domainWeight: (domain: string) => number; // 0..1 authority of a third-party domain
 }
@@ -122,7 +124,7 @@ export function loadInsightData(project: Project, days = 30): InsightData {
     { key: 'brand', name: project.name, isBrand: true, domain: normDomain(project.domain), aliases: project.aliases },
     ...project.competitors.map((c) => ({ key: c.id, name: c.name, isBrand: false, domain: normDomain(c.domain), aliases: c.aliases })),
   ];
-  return { project, days, from, prompts, responses, mentions, citations, entities, domainWeight };
+  return { project, days, from, prompts, responses, mentions, citations, pages: citedPages(project), entities, domainWeight };
 }
 
 // ---------- per-entity statistics ----------
@@ -283,6 +285,28 @@ export interface DiagnosisContext {
   tech: TechFacts;
 }
 
+/** The pages cited most in a prompt's answers that name the winner and not the brand. */
+function sourcesBehind(data: InsightData, promptId: string, winnerKey: string, limit = 3): LostPromptSource[] {
+  const byUrl = new Map<string, { c: CitationRow; answers: number }>();
+  for (const r of data.responses) {
+    if (r.promptId !== promptId) continue;
+    const named = new Set((data.mentions.get(r.id) ?? []).map((m) => m.key));
+    if (!named.has(winnerKey) || named.has('brand')) continue;
+    for (const c of data.citations.get(r.id) ?? []) {
+      const cur = byUrl.get(c.url);
+      if (cur) cur.answers++;
+      else byUrl.set(c.url, { c, answers: 1 });
+    }
+  }
+  return [...byUrl.values()].sort((a, b) => b.answers - a.answers || a.c.url.localeCompare(b.c.url)).slice(0, limit).map(({ c, answers }) => {
+    const page = data.pages.get(c.url);
+    return {
+      url: c.url, title: page?.title || c.title, domain: c.domain, sourceType: c.sourceType as LostPromptSource['sourceType'], answers,
+      namesBrand: pageNames(page, 'brand'), namesWinner: pageNames(page, winnerKey),
+    };
+  });
+}
+
 export function computeDiagnosis(project: Project, days = 30): DiagnosisContext {
   const data = loadInsightData(project, days);
   const tech = technical(project, days);
@@ -413,7 +437,7 @@ export function computeDiagnosis(project: Project, days = 30): DiagnosisContext 
   // Lost prompt: brand ≤ 15% while a competitor ≥ 40%. A competitor named in the prompt itself ("X vs Y", "alternatives
   // to X") trivially appears in the answer, so it can't be the winner. Ranked must_win > core > foundational, then by gap.
   const matchers = new Map(competitors.map((c) => [c.stats.entity.key, nameMatcher(c.stats.entity)]));
-  const lostPrompts: Diagnosis['lostPrompts'] = [];
+  const lost: Omit<Diagnosis['lostPrompts'][number], 'sources'>[] = [];
   for (const [pid, v] of brand.stats.promptVis) {
     if (v.n < 2) continue;
     const brandVis = v.m / v.n;
@@ -427,14 +451,16 @@ export function computeDiagnosis(project: Project, days = 30): DiagnosisContext 
       if (!best || vis > best.vis) best = { id: c.stats.entity.key, name: c.stats.entity.name, vis };
     }
     if (best && best.vis >= LOST_WINNER_MIN) {
-      lostPrompts.push({ promptId: pid, text, winner: best.name, winnerId: best.id, winnerVisibility: best.vis, brandVisibility: brandVis });
+      lost.push({ promptId: pid, text, winner: best.name, winnerId: best.id, winnerVisibility: best.vis, brandVisibility: brandVis });
     }
   }
   const tierOf = (pid: string) => TIER_RANK[data.prompts.get(pid)?.tier ?? 'core'];
-  lostPrompts.sort((a, b) => tierOf(a.promptId) - tierOf(b.promptId) || b.winnerVisibility - b.brandVisibility - (a.winnerVisibility - a.brandVisibility));
+  lost.sort((a, b) => tierOf(a.promptId) - tierOf(b.promptId) || b.winnerVisibility - b.brandVisibility - (a.winnerVisibility - a.brandVisibility));
+
+  const lostPrompts = lost.slice(0, 20).map((l) => ({ ...l, sources: sourcesBehind(data, l.promptId, l.winnerId ?? '') }));
 
   const overall = clamp(DRIVERS.reduce((s, id) => s + DRIVER_WEIGHTS[id] * brand.scores[id], 0));
-  return { diagnosis: { overall, drivers, byEngine, lostPrompts: lostPrompts.slice(0, 20) }, data, brand, competitors, tech };
+  return { diagnosis: { overall, drivers, byEngine, lostPrompts }, data, brand, competitors, tech };
 }
 
 export function getDiagnosis(project: Project, days = 30): Diagnosis {

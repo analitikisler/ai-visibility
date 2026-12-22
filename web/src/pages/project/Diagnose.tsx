@@ -263,7 +263,7 @@ function LostPromptsCard({ d, onDraft, pendingKey }: { d: Diagnosis; onDraft: (l
             ) : (
               rows.map((l) => (
                 <Tr key={l.promptId}>
-                  <Td className="max-w-[36rem]">
+                  <Td className="max-w-[36rem] py-2.5">
                     <Link
                       to={`/app/p/${projectId}/responses${filterSearch ? `${filterSearch}&` : '?'}prompt=${encodeURIComponent(l.promptId)}`}
                       className="line-clamp-2 text-text hover:text-link hover:underline"
@@ -271,6 +271,21 @@ function LostPromptsCard({ d, onDraft, pendingKey }: { d: Diagnosis; onDraft: (l
                     >
                       {l.text}
                     </Link>
+                    {l.sources.length > 0 && (
+                      <ul aria-label={P.lostSources} className="mt-1.5 space-y-0.5 text-xs text-subtle">
+                        {l.sources.map((s) => (
+                          <li key={s.url} className="flex min-w-0 items-center gap-1.5">
+                            <a href={s.url} target="_blank" rel="noopener noreferrer" title={s.title || s.url} className="min-w-0 truncate hover:text-link hover:underline">
+                              <span className="font-mono">{s.domain}</span>
+                              {s.title && s.title !== s.domain ? ` · ${s.title}` : ''}
+                            </a>
+                            {s.sourceType === 'third_party' && s.namesBrand !== null && (
+                              <span className={cn('shrink-0', s.namesBrand ? 'text-ok' : 'text-warn')}>{s.namesBrand ? P.lostSourceNamesYou : P.lostSourceMissesYou}</span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </Td>
                   <Td>
                     <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">

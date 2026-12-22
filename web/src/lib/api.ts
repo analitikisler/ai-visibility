@@ -240,6 +240,7 @@ export const api = {
   getOverview: (projectId: string, p?: AggParams) => http.get<Overview>(`/projects/${projectId}/overview`, agg(p)),
   getPromptStats: (projectId: string, p?: AggParams) => http.get<PromptStat[]>(`/projects/${projectId}/prompt-stats`, agg(p)),
   getSources: (projectId: string, p?: AggParams) => http.get<SourcesView>(`/projects/${projectId}/sources`, agg(p)),
+  readSourcePages: (projectId: string) => http.post<{ queued: number }>(`/projects/${projectId}/source-pages/read`),
   listResponses: (projectId: string, p?: ResponsesParams) =>
     http.get<Paged<AiResponse>>(`/projects/${projectId}/responses`, {
       engine: p?.engine,
@@ -415,7 +416,17 @@ export const useOverview = (id: string | undefined, p?: AggParams, o?: Opts<Over
 export const usePromptStats = (id: string | undefined, p?: AggParams, o?: Opts<PromptStat[]>) =>
   useQuery({ queryKey: qk.promptStats(id ?? '', p), queryFn: () => api.getPromptStats(id!, p), enabled: !!id, placeholderData: keepPreviousData, ...o });
 export const useSources = (id: string | undefined, p?: AggParams, o?: Opts<SourcesView>) =>
-  useQuery({ queryKey: qk.sources(id ?? '', p), queryFn: () => api.getSources(id!, p), enabled: !!id, placeholderData: keepPreviousData, ...o });
+  useQuery({ queryKey: qk.sources(id ?? '', p), queryFn: () => api.getSources(id!, p), enabled: !!id, placeholderData: keepPreviousData,
+    // Cited pages are read in the background; follow along while that runs.
+    refetchInterval: (q) => (q.state.data?.pageReading.running ? 3000 : false), ...o });
+/** Re-reads the most-cited pages in the background; `useSources` polls until it is done. */
+export function useReadSourcePages(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.readSourcePages(projectId),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['p', projectId, 'sources'] }),
+  });
+}
 export const useResponses = (id: string | undefined, p?: ResponsesParams, o?: Opts<Paged<AiResponse>>) =>
   useQuery({ queryKey: qk.responses(id ?? '', p), queryFn: () => api.listResponses(id!, p), enabled: !!id, placeholderData: keepPreviousData, ...o });
 export const useResponse = (rid: string | undefined | null, o?: Opts<AiResponse>) =>

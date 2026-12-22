@@ -3,12 +3,13 @@
 import type { SQLInputValue } from 'node:sqlite';
 import { all, daysAgo, get } from '../db/index.ts';
 import type {
-  AiResponse, Citation, EngineId, EngineMode, EngineStat, EntityStat, Kpi, Mention, Overview, Paged, Project, PromptStat,
+  AiResponse, Citation, CitedPage, EngineId, EngineMode, EngineStat, EntityStat, Kpi, Mention, Overview, Paged, Project, PromptStat,
   PromptTier, SentimentLabel, SeriesPoint, SourcesView, SourceStat, SourceType,
 } from '../../../shared/types.ts';
 import { engineDef, engineMode } from '../engines/catalog.ts';
 import { nameMatcher } from './diagnose.ts';
 import { listEvents } from './events.ts';
+import { citedPages, pageReadingState } from './source-pages.ts';
 import { marginPoints } from './stats.ts';
 import { BRAND_COLOR, getProject, listPrompts } from './projects.ts';
 import { latestRun } from './runs.ts';
@@ -306,6 +307,8 @@ export function getPromptStats(projectId: string, f: AggFilter): PromptStat[] {
 // ---------------------------------------------------------------- sources
 
 export function getSources(projectId: string, f: AggFilter): SourcesView {
+  const project = getProject(projectId);
+  const pages = project ? citedPages(project) : new Map<string, CitedPage>();
   const { cur } = windows(f.days);
   const s = scope(projectId, cur, f, 'c');
   const from = `FROM citations c WHERE ${s.sql}`;
@@ -317,11 +320,11 @@ export function getSources(projectId: string, f: AggFilter): SourcesView {
   const brandRate = new Map(all<{ domain: string; rate: number }>(
     `SELECT d.domain, AVG(r.brand_mentioned) rate FROM (SELECT DISTINCT c.domain, c.response_id ${from}) d
      CROSS JOIN responses r ON r.id = d.response_id GROUP BY d.domain`, s.params).map((x) => [x.domain, x.rate]));
-  const urls = new Map<string, { url: string; title: string; count: number }[]>();
+  const urls = new Map<string, SourceStat['sampleUrls']>();
   for (const u of all<{ domain: string; url: string; title: string; n: number }>(
     `SELECT c.domain, c.url, MAX(c.title) title, COUNT(*) n ${from} GROUP BY c.domain, c.url ORDER BY n DESC`, s.params)) {
     const list = urls.get(u.domain) ?? [];
-    if (list.length < 3) list.push({ url: u.url, title: u.title, count: u.n });
+    if (list.length < 3) list.push({ url: u.url, title: u.title, count: u.n, page: pages.get(u.url) });
     urls.set(u.domain, list);
   }
   const byType = { own: 0, competitor: 0, third_party: 0 };
@@ -334,7 +337,7 @@ export function getSources(projectId: string, f: AggFilter): SourcesView {
     prompts: d.prompts, engines: (d.engines ?? '').split(',').filter(Boolean) as EngineId[], brandMentionedRate: r4(brandRate.get(d.domain) ?? 0),
     sampleUrls: urls.get(d.domain) ?? [],
   }));
-  return { sources, byType, totalCitations: total };
+  return { sources, byType, totalCitations: total, pageReading: project ? pageReadingState(project) : { running: false, total: 0, read: 0, unreadable: 0 } };
 }
 
 // ---------------------------------------------------------------- responses

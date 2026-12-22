@@ -1,10 +1,12 @@
 // Plan: rule-based, prioritized recommendations with stable keys. User status lives in recommendation_state.
-import { all, get, nowIso, parseJson, run } from '../db/index.ts';
+import { all, daysAgo, get, nowIso, parseJson, run } from '../db/index.ts';
 import { missedPages, rangeFor } from '../crawlers/overview.ts';
-import type { EngineId, Project, Recommendation, RecommendationOutcome, RecStatus } from '../../../shared/types.ts';
+import { COMMUNITY_SITES, onSite, REVIEW_SITES, VIDEO_SITES } from '../analysis/source-page.ts';
+import type { CitedPage, EngineId, Project, Recommendation, RecommendationOutcome, RecStatus, SourceType } from '../../../shared/types.ts';
 import { recordEvent } from './events.ts';
+import { pageNames } from './source-pages.ts';
 import { marginPoints } from './stats.ts';
-import { computeDiagnosis, ENGINE_NAMES, entityStats, negativeThemes, num, pct, plural, type DiagnosisContext } from './diagnose.ts';
+import { computeDiagnosis, ENGINE_NAMES, entityStats, negativeThemes, num, pct, plural, type DiagnosisContext, type InsightData } from './diagnose.ts';
 
 type Rec = Omit<Recommendation, 'status'>;
 
@@ -17,14 +19,120 @@ const ENGINE_ADVICE: Record<EngineId, { category: Rec['category']; advice: strin
   deepseek: { category: 'sources', advice: 'DeepSeek answers mostly from training data. Make sure your positioning is repeated consistently on widely crawled third-party sites (reviews, wikis, forums) and that training crawlers like CCBot can read your own pages.' },
 };
 
-const REVIEW_SITES = ['g2.com', 'capterra.com', 'trustpilot.com', 'getapp.com', 'softwareadvice.com', 'trustradius.com', 'gartner.com', 'producthunt.com'];
-const COMMUNITY_SITES = ['reddit.com', 'quora.com', 'stackoverflow.com', 'news.ycombinator.com', 'stackexchange.com'];
 const SKIP_OUTREACH = ['wikipedia.org', 'wikidata.org'];
-const VIDEO_SITES = ['youtube.com', 'vimeo.com'];
 
 const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'general';
 const quote = (s: string, n = 90) => `"${s.length > n ? `${s.slice(0, n - 1)}…` : s}"`;
 const capPriority = (x: number, max = 99) => Math.max(1, Math.min(max, Math.round(x)));
+
+/** Fewer answers than this citing a page is too little to act on it. */
+const PAGE_MIN_ANSWERS = 3;
+const STALE_DAYS = 365;
+
+interface CitedUrl { url: string; domain: string; title: string; competitorId: string | null; responses: number; withoutBrand: number; prompts: string[]; page: CitedPage | undefined }
+
+/** Cited URLs of one owner type, most cited first; `prompts` are the ones they are cited for, most often first. */
+function citedUrls(data: InsightData, sourceType: SourceType): CitedUrl[] {
+  const byUrl = new Map<string, CitedUrl & { byPrompt: Map<string, number> }>();
+  for (const r of data.responses) {
+    const named = (data.mentions.get(r.id) ?? []).some((m) => m.key === 'brand');
+    for (const c of data.citations.get(r.id) ?? []) {
+      if (c.sourceType !== sourceType) continue;
+      let u = byUrl.get(c.url);
+      if (!u) {
+        const page = data.pages.get(c.url);
+        u = { url: c.url, domain: c.domain, title: page?.title || c.title || c.domain, competitorId: c.competitorId, responses: 0, withoutBrand: 0, prompts: [], page, byPrompt: new Map() };
+        byUrl.set(c.url, u);
+      }
+      u.responses++;
+      if (!named) u.withoutBrand++;
+      u.byPrompt.set(r.promptId, (u.byPrompt.get(r.promptId) ?? 0) + 1);
+    }
+  }
+  return [...byUrl.values()]
+    .map(({ byPrompt, ...u }) => ({ ...u, prompts: [...byPrompt.entries()].sort((a, b) => b[1] - a[1]).map(([pid]) => pid) }))
+    .sort((a, b) => b.responses - a.responses || a.url.localeCompare(b.url));
+}
+
+/** Competitors a page names in its text. */
+const rivalsOn = (page: CitedPage | undefined) => (page?.entities ?? []).filter((e) => e.key !== 'brand' && e.count > 0).sort((a, b) => b.count - a.count).map((e) => e.name);
+const nameList = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(names.length === 2 ? ' and ' : ', '));
+const pageLine = (p: CitedUrl) => `${quote(p.title)} (${p.url}) — cited in ${plural(p.responses, 'answer')}${p.page?.updatedOn ? `, updated ${p.page.updatedOn}` : ''}`;
+const isHome = (url: string) => new URL(url).pathname.replace(/\/+$/, '') === '';
+
+/** Pages on competitors' sites that carry answers without the brand → publish something better. */
+function rivalPageRules({ data }: DiagnosisContext, out: Rec[]): void {
+  const B = data.project.name;
+  const best = new Map<string, CitedUrl[]>();
+  for (const p of citedUrls(data, 'competitor')) {
+    if (!p.competitorId || p.withoutBrand < PAGE_MIN_ANSWERS || isHome(p.url)) continue;
+    best.set(p.competitorId, [...(best.get(p.competitorId) ?? []), p]);
+  }
+  const top = [...best.entries()].sort((a, b) => b[1][0]!.withoutBrand - a[1][0]!.withoutBrand).slice(0, 3);
+  for (const [competitorId, pages] of top) {
+    const name = data.entities.find((e) => e.key === competitorId)?.name;
+    const p = pages[0]!;
+    if (!name) continue;
+    const topic = data.prompts.get(p.prompts[0] ?? '')?.topic;
+    out.push({
+      key: `rival-page:${competitorId}`,
+      title: `Publish a better page than ${name}'s ${quote(p.title, 70)}`,
+      description: `AI answers cite this ${name} page for questions where ${B} isn't named. Publish a page that answers the same questions more completely: a direct answer first, current numbers, a fair comparison and a visible date.`,
+      category: 'content', impact: p.withoutBrand >= 10 ? 'high' : 'medium', effort: 'medium',
+      priority: capPriority(54 + 2 * Math.min(p.withoutBrand, 15), 84),
+      driver: 'content_coverage',
+      evidence: [
+        ...pages.slice(0, 3).map((x) => `${pageLine(x)}, ${num(x.withoutBrand)} without ${B}${x.page?.wordCount ? `; ${num(x.page.wordCount)} words` : ''}`),
+        `Cited for: ${p.prompts.slice(0, 3).map((pid) => quote(data.prompts.get(pid)?.text ?? '', 60)).join(', ')}`,
+      ],
+      relatedPromptIds: p.prompts.slice(0, 10),
+      ...(topic ? { draft: { kind: 'content_brief' as const, params: { topic } } } : {}),
+    });
+  }
+}
+
+/** Own pages AI already cites that are out of date or losing citations → refresh them. */
+function ownPageRules({ data }: DiagnosisContext, out: Rec[]): void {
+  const now = new Map(citedUrls(data, 'own').map((p) => [p.url, p]));
+  const prevFrom = daysAgo(2 * data.days - 1);
+  // The same active prompts as the current window, so a removed prompt doesn't read as a lost citation.
+  const prevAnswers = get<{ n: number }>(
+    `SELECT COUNT(*) n FROM responses r JOIN prompts p ON p.id = r.prompt_id AND p.active = 1
+     WHERE r.project_id = ? AND r.day >= ? AND r.day < ? AND r.error IS NULL`, [data.project.id, prevFrom, data.from])?.n ?? 0;
+  const prev = prevAnswers < 20 || data.responses.length < 20 ? [] : all<{ url: string; title: string; n: number }>(
+    `SELECT c.url, MAX(c.title) title, COUNT(DISTINCT c.response_id) n FROM citations c JOIN prompts p ON p.id = c.prompt_id AND p.active = 1
+     WHERE c.project_id = ? AND c.source_type = 'own' AND c.day >= ? AND c.day < ? GROUP BY c.url HAVING n >= 5`, [data.project.id, prevFrom, data.from]);
+
+  const issues: { weight: number; line: string; prompts: string[] }[] = [];
+  const flagged = new Set<string>();
+  for (const p of prev) {
+    const cur = now.get(p.url);
+    const before = p.n / prevAnswers;
+    const after = (cur?.responses ?? 0) / data.responses.length;
+    // Halved, and by more than the two periods' margins of error.
+    const margin = Math.hypot(marginPoints(p.n, prevAnswers) ?? 100, marginPoints(cur?.responses ?? 0, data.responses.length) ?? 100);
+    if (after > before / 2 || (before - after) * 100 < margin) continue;
+    flagged.add(p.url);
+    issues.push({ weight: p.n, line: `${quote(cur?.title || p.title || p.url)} (${p.url}) — cited in ${pct(after)} of answers, down from ${pct(before)} in the ${data.days} days before`, prompts: cur?.prompts ?? [] });
+  }
+  const staleBefore = daysAgo(STALE_DAYS);
+  for (const p of now.values()) {
+    if (flagged.has(p.url) || p.responses < PAGE_MIN_ANSWERS || !p.page?.updatedOn || p.page.updatedOn >= staleBefore) continue;
+    issues.push({ weight: p.responses, line: pageLine(p), prompts: p.prompts });
+  }
+  if (!issues.length) return;
+  issues.sort((a, b) => b.weight - a.weight);
+  out.push({
+    key: 'refresh-own-pages',
+    title: `Refresh ${plural(issues.length, 'page')} AI already cites`,
+    description: `${issues.length === 1 ? 'This page on your site earns' : 'These pages on your site earn'} citations but ${issues.length === 1 ? 'is' : 'are'} out of date or being cited less. Update the facts, numbers and examples, show the new date on the page, and set dateModified and the sitemap's lastmod.`,
+    category: 'content', impact: flagged.size ? 'high' : 'medium', effort: 'low',
+    priority: capPriority(58 + 4 * Math.min(issues.length, 5) + (flagged.size ? 8 : 0), 84),
+    driver: 'source_authority',
+    evidence: issues.slice(0, 5).map((i) => i.line),
+    relatedPromptIds: [...new Set(issues.flatMap((i) => i.prompts))].slice(0, 10),
+  });
+}
 
 function contentRules(ctx: DiagnosisContext, out: Rec[]): void {
   const { data, brand, competitors, diagnosis } = ctx;
@@ -76,42 +184,59 @@ function contentRules(ctx: DiagnosisContext, out: Rec[]): void {
       for (const k of mentionedKeys) if (k !== 'brand') d.comp.set(k, (d.comp.get(k) ?? 0) + 1);
     }
   }
+  // Page test: a page that was read, names a competitor and not the brand.
+  const pageGaps = new Map<string, CitedUrl[]>();
+  for (const p of citedUrls(data, 'third_party')) {
+    if (p.responses < PAGE_MIN_ANSWERS || pageNames(p.page, 'brand') !== false || !rivalsOn(p.page).length || onSite(p.domain, [...SKIP_OUTREACH, ...VIDEO_SITES])) continue;
+    pageGaps.set(p.domain, [...(pageGaps.get(p.domain) ?? []), p]);
+  }
   // Relative test: the domain under-indexes for the brand and a competitor clearly out-appears it there.
   const outreach = [...dom.entries()]
-    .filter(([domain]) => !SKIP_OUTREACH.some((s) => domain.endsWith(s)))
+    .filter(([domain]) => !onSite(domain, SKIP_OUTREACH))
     .map(([domain, d]) => {
       const [bestKey, bestN] = [...d.comp.entries()].sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
       const brandRate = d.resp ? d.brand / d.resp : 0;
       const bestRate = d.resp ? bestN / d.resp : 0;
-      return { domain, d, share: totalCites ? d.cites / totalCites : 0, brandRate, bestKey, bestRate, gap: bestRate - brandRate };
+      return { domain, d, share: totalCites ? d.cites / totalCites : 0, brandRate, bestKey, bestRate, gap: bestRate - brandRate, pages: pageGaps.get(domain) ?? [] };
     })
-    .filter((x) => x.share >= 0.03 && x.d.resp >= 5 && x.brandRate < brand.stats.visibility && x.gap >= 0.05)
-    .sort((a, b) => b.share * b.gap - a.share * a.gap)
-    .slice(0, 3);
+    .filter((x) => x.pages.length > 0 || (x.share >= 0.03 && x.d.resp >= 5 && x.brandRate < brand.stats.visibility && x.gap >= 0.05))
+    // A page known to leave the brand out is a surer target than a domain that merely under-indexes.
+    .sort((a, b) => Number(b.pages.length > 0) - Number(a.pages.length > 0) || (b.pages[0]?.responses ?? 0) - (a.pages[0]?.responses ?? 0) || b.share * b.gap - a.share * a.gap)
+    .slice(0, 5);
   for (const o of outreach) {
     const cName = data.entities.find((e) => e.key === o.bestKey)?.name ?? 'competitors';
     const topPrompts = [...o.d.prompts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([pid]) => pid);
-    const review = REVIEW_SITES.some((s) => o.domain.endsWith(s));
-    const community = COMMUNITY_SITES.some((s) => o.domain.endsWith(s));
-    const video = VIDEO_SITES.some((s) => o.domain.endsWith(s));
+    const review = onSite(o.domain, REVIEW_SITES);
+    const community = onSite(o.domain, COMMUNITY_SITES);
+    const video = onSite(o.domain, VIDEO_SITES);
+    const target = o.pages[0];
+    const listed = target ? [] : citedUrls(data, 'third_party').filter((p) => p.domain === o.domain && pageNames(p.page, 'brand') === true);
+    const how = review ? `Claim and complete your profile, refresh screenshots and pricing, and run a review campaign so AI answers that lean on ${o.domain} include ${B}.`
+      : community ? `Have team members answer relevant threads transparently (disclosing affiliation) — AI assistants quote these discussions directly.`
+      : video ? `Publish or sponsor walkthroughs and comparison videos — transcripts are cited in AI answers.`
+      : target ? `Ask the editor to add ${B} to ${o.pages.length === 1 ? 'this page' : 'these pages'}: AI assistants already rely on ${o.pages.length === 1 ? 'it' : 'them'}, so an update can reach answers sooner than a new article.`
+      : listed.length ? `${B} is already named on ${plural(listed.length, 'page')} cited there, so ask for a stronger entry (current features, pricing, who it suits) rather than an inclusion.`
+      : `Pitch an inclusion in their roundups/comparisons or an update to existing articles so answers that rely on it mention ${B}.`;
     out.push({
       key: `outreach:${o.domain}`,
-      title: review ? `Strengthen ${B}'s presence on ${o.domain}` : community ? `Join the conversations on ${o.domain}` : video ? `Get ${B} covered in ${o.domain} reviews` : `Get ${B} featured on ${o.domain}`,
-      description: `${o.domain} accounts for ${pct(o.share)} of all citations in AI answers, and those answers mention ${cName} more often than ${B} (${pct(o.bestRate)} vs ${pct(o.brandRate)}). ${
-        review ? `Claim and complete your profile, refresh screenshots and pricing, and run a review campaign so AI answers that lean on ${o.domain} include ${B}.`
-        : community ? `Have team members answer relevant threads transparently (disclosing affiliation) — AI assistants quote these discussions directly.`
-        : video ? `Publish or sponsor walkthroughs and comparison videos — transcripts are cited in AI answers.`
-        : `Pitch an inclusion in their roundups/comparisons or an update to existing articles so answers that rely on it mention ${B}.`}`,
-      category: 'sources', impact: o.share >= 0.06 ? 'high' : 'medium', effort: 'medium',
-      priority: capPriority(50 + o.share * 300 + o.gap * 60, 88),
+      title: review ? `Strengthen ${B}'s presence on ${o.domain}` : community ? `Join the conversations on ${o.domain}` : video ? `Get ${B} covered in ${o.domain} reviews`
+        : target ? `Get ${B} added to ${quote(target.title, 70)} on ${o.domain}`
+        : listed.length ? `Improve how ${o.domain} covers ${B}` : `Get ${B} featured on ${o.domain}`,
+      description: target
+        ? `${o.pages.length === 1 ? 'A page' : `${num(o.pages.length)} pages`} on ${o.domain} that AI answers cite ${o.pages.length === 1 ? 'names' : 'name'} ${nameList(rivalsOn(target.page))} but not ${B}. ${how}`
+        : `${o.domain} accounts for ${pct(o.share)} of all citations in AI answers, and those answers mention ${cName} more often than ${B} (${pct(o.bestRate)} vs ${pct(o.brandRate)}). ${how}`,
+      category: 'sources', impact: o.share >= 0.06 || (target?.responses ?? 0) >= 10 ? 'high' : 'medium', effort: 'medium',
+      priority: capPriority((target ? 60 : 50) + o.share * 300 + Math.max(0, o.gap) * 60, target ? 92 : 88),
       driver: 'source_authority',
       evidence: [
+        ...o.pages.slice(0, 3).map((p) => `${pageLine(p)}; names ${nameList(rivalsOn(p.page))}, not ${B}`),
+        ...listed.slice(0, 2).map((p) => `${pageLine(p)}; already names ${B}`),
         `Cited in ${plural(o.d.resp, 'answer')} (${pct(o.share)} of all citations)`,
         `${B} appears in ${pct(o.brandRate)} of those answers (${pct(brand.stats.visibility)} across all answers); ${cName} in ${pct(o.bestRate)}`,
         `Cited for: ${topPrompts.map((pid) => quote(data.prompts.get(pid)?.text ?? '', 60)).join(', ')}`,
       ],
-      relatedPromptIds: topPrompts,
-      draft: community || video ? undefined : { kind: 'outreach_email', params: { domain: o.domain } },
+      relatedPromptIds: target ? target.prompts.slice(0, 10) : topPrompts,
+      draft: community || video ? undefined : { kind: 'outreach_email', params: { domain: o.domain, ...(target ? { url: target.url } : {}) } },
     });
   }
 
@@ -395,6 +520,8 @@ export async function listRecommendations(project: Project, ctx: DiagnosisContex
     });
   }
   contentRules(ctx, recs);
+  rivalPageRules(ctx, recs);
+  ownPageRules(ctx, recs);
   technicalRules(ctx, project, recs);
   await crawlerRules(ctx, project, recs);
 

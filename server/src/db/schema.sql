@@ -127,6 +127,21 @@ CREATE TABLE IF NOT EXISTS citations (
 CREATE INDEX IF NOT EXISTS idx_citations_project_day ON citations(project_id, day);
 CREATE INDEX IF NOT EXISTS idx_citations_response ON citations(response_id);
 
+-- What a page cited in live answers says (services/source-pages.ts). One row per project: entities are the project's own.
+CREATE TABLE IF NOT EXISTS cited_pages (
+  project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  url           TEXT NOT NULL,         -- as in citations.url
+  status        TEXT NOT NULL,         -- CitedPageStatus
+  title         TEXT NOT NULL DEFAULT '',
+  page_type     TEXT NOT NULL DEFAULT 'other', -- CitedPageType
+  word_count    INTEGER NOT NULL DEFAULT 0,
+  updated_on    TEXT,                  -- 'YYYY-MM-DD' stated by the page
+  entities_json TEXT NOT NULL DEFAULT '[]',    -- CitedPageEntity[]
+  tracked_key   TEXT NOT NULL,         -- names and domains it was checked for
+  fetched_at    TEXT NOT NULL,
+  PRIMARY KEY (project_id, url)
+);
+
 -- AI-readiness site audits.
 CREATE TABLE IF NOT EXISTS audits (
   id           TEXT PRIMARY KEY,
