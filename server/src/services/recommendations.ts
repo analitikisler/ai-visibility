@@ -4,7 +4,7 @@ import { pageKey } from '../analysis/citations.ts';
 import { all, daysAgo, get, nowIso, parseJson, run } from '../db/index.ts';
 import { missedPages, rangeFor } from '../crawlers/overview.ts';
 import { COMMUNITY_SITES, COMPLAINT_SITES, MARKETPLACES, onSite, REVIEW_SITES, VIDEO_SITES } from '../analysis/source-page.ts';
-import type { CitedPage, EngineId, Project, Recommendation, RecommendationOutcome, RecStatus, SourceType } from '../../../shared/types.ts';
+import type { CitedPage, EngineId, Project, Recommendation, RecommendationOutcome, RecStatus, ReportPage, SourceType } from '../../../shared/types.ts';
 import { citationsComparable } from './citation-rule.ts';
 import { recordEvent } from './events.ts';
 import { pageNames } from './source-pages.ts';
@@ -63,6 +63,7 @@ const nameList = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).j
 const pageLine = (p: CitedUrl) => `${quote(p.title)} (${p.url}) — cited in ${plural(p.responses, 'answer')}${p.page?.updatedOn ? `, updated ${p.page.updatedOn}` : ''}`;
 const isHome = (url: string) => new URL(url).pathname.replace(/\/+$/, '') === '';
 
+interface State { rec_key: string; status: RecStatus; updated_at: string; snapshot_json: string | null }
 type Statuses = Map<string, RecStatus>;
 const isHandled = (s: RecStatus | undefined) => s === 'done' || s === 'dismissed';
 /** Key of an action about one page: "outreach:site.com:1a2b3c4d5e". */
@@ -107,8 +108,19 @@ function rivalPageRules({ data }: DiagnosisContext, statuses: Statuses, out: Rec
   }
 }
 
+const MAX_OPEN_REFRESH = 3;
+/** A page refreshed this long ago can need it again; a new key brings it back as a new action. */
+const REFRESH_AGAIN_DAYS = 180;
+function refreshKey(url: string, states: Map<string, State>): string {
+  const base = pageRecKey('refresh-page', url);
+  const again = daysAgo(REFRESH_AGAIN_DAYS);
+  let key = base;
+  for (let n = 2; states.get(key)?.status === 'done' && states.get(key)!.updated_at < again; n++) key = `${base}:${n}`;
+  return key;
+}
+
 /** Own pages AI already cites that are out of date or losing citations → refresh them. */
-function ownPageRules({ data }: DiagnosisContext, out: Rec[]): void {
+function ownPageRules({ data }: DiagnosisContext, states: Map<string, State>, out: Rec[]): void {
   const now = new Map(citedUrls(data, 'own').map((p) => [p.url, p]));
   const prevFrom = daysAgo(2 * data.days - 1);
   // The same active prompts as the current window, so a removed prompt doesn't read as a lost citation.
@@ -119,8 +131,8 @@ function ownPageRules({ data }: DiagnosisContext, out: Rec[]): void {
     `SELECT c.url, MAX(c.title) title, COUNT(DISTINCT c.response_id) n FROM citations c JOIN prompts p ON p.id = c.prompt_id AND p.active = 1
      WHERE c.project_id = ? AND c.source_type = 'own' AND c.retrieved = 0 AND c.day >= ? AND c.day < ? GROUP BY c.url HAVING n >= 5`, [data.project.id, prevFrom, data.from]);
 
-  const issues: { weight: number; line: string; prompts: string[] }[] = [];
-  const flagged = new Set<string>();
+  type Issue = { url: string; title: string; weight: number; line: string; losing: boolean; prompts: string[] };
+  const issues = new Map<string, Issue>();
   for (const p of prev) {
     const cur = now.get(p.url);
     const before = p.n / prevAnswers;
@@ -128,26 +140,43 @@ function ownPageRules({ data }: DiagnosisContext, out: Rec[]): void {
     // Halved, and by more than the two periods' margins of error.
     const margin = Math.hypot(marginPoints(p.n, prevAnswers) ?? 100, marginPoints(cur?.responses ?? 0, data.responses.length) ?? 100);
     if (after > before / 2 || (before - after) * 100 < margin) continue;
-    flagged.add(p.url);
-    issues.push({ weight: p.n, line: `${quote(cur?.title || p.title || p.url)} (${p.url}) — cited in ${pct(after)} of answers, down from ${pct(before)} in the ${data.days} days before`, prompts: cur?.prompts ?? [] });
+    const title = cur?.title || p.title || p.url;
+    issues.set(p.url, {
+      url: p.url, title, weight: p.n, losing: true, prompts: cur?.prompts ?? [],
+      line: `${quote(title)} (${p.url}) — cited in ${pct(after)} of answers, down from ${pct(before)} in the ${data.days} days before`,
+    });
   }
   const staleBefore = daysAgo(STALE_DAYS);
   for (const p of now.values()) {
-    if (flagged.has(p.url) || p.responses < PAGE_MIN_ANSWERS || !p.page?.updatedOn || p.page.updatedOn >= staleBefore) continue;
-    issues.push({ weight: p.responses, line: pageLine(p), prompts: p.prompts });
+    if (issues.has(p.url) || p.responses < PAGE_MIN_ANSWERS || !p.page?.updatedOn || p.page.updatedOn >= staleBefore) continue;
+    issues.set(p.url, { url: p.url, title: p.title, weight: p.responses, line: pageLine(p), losing: false, prompts: p.prompts });
   }
-  if (!issues.length) return;
-  issues.sort((a, b) => b.weight - a.weight);
-  out.push({
-    key: 'refresh-own-pages',
-    title: `Refresh ${plural(issues.length, 'page')} AI already cites`,
-    description: `${issues.length === 1 ? 'This page on your site earns' : 'These pages on your site earn'} citations but ${issues.length === 1 ? 'is' : 'are'} out of date or being cited less. Update the facts, numbers and examples, show the new date on the page, and set dateModified and the sitemap's lastmod.`,
-    category: 'content', impact: flagged.size ? 'high' : 'medium', effort: 'low',
-    priority: capPriority(58 + 4 * Math.min(issues.length, 5) + (flagged.size ? 8 : 0), 84),
-    driver: 'source_authority',
-    evidence: issues.slice(0, 5).map((i) => i.line),
-    relatedPromptIds: [...new Set(issues.flatMap((i) => i.prompts))].slice(0, 10),
-  });
+  let open = 0;
+  for (const i of [...issues.values()].sort((x, y) => Number(y.losing) - Number(x.losing) || y.weight - x.weight)) {
+    const key = refreshKey(i.url, states);
+    if (!isHandled(states.get(key)?.status) && ++open > MAX_OPEN_REFRESH) continue;
+    out.push({
+      key,
+      title: `Refresh ${quote(i.title, 70)}`,
+      description: `AI answers cite this page on your site, but ${i.losing ? 'less often than before' : "it hasn't been updated in over a year"}. Update the facts, numbers and examples, show the new date on the page, and set dateModified and the sitemap's lastmod.`,
+      category: 'content', impact: i.losing ? 'high' : 'medium', effort: 'low',
+      priority: capPriority((i.losing ? 66 : 58) + Math.min(i.weight, 16), 84),
+      driver: 'source_authority',
+      evidence: [i.line],
+      relatedPromptIds: i.prompts.slice(0, 10),
+      page: { url: i.url, own: true },
+    });
+  }
+}
+
+/** The pages outside the brand's site that AI answers cite most, and who they name (for reports). */
+export function mostCitedPages(data: InsightData, limit: number): ReportPage[] {
+  return [...citedUrls(data, 'third_party'), ...citedUrls(data, 'competitor')]
+    .sort((a, b) => b.responses - a.responses || a.url.localeCompare(b.url)).slice(0, limit)
+    .map((p) => ({
+      url: p.url, title: p.title, domain: p.domain, competitorId: p.competitorId, answers: p.responses,
+      namesBrand: pageNames(p.page, 'brand'), rivals: rivalsOn(p.page),
+    }));
 }
 
 function contentRules(ctx: DiagnosisContext, statuses: Statuses, out: Rec[]): void {
@@ -272,6 +301,7 @@ function contentRules(ctx: DiagnosisContext, statuses: Statuses, out: Rec[]): vo
         `Cited for: ${topPrompts.map((pid) => quote(data.prompts.get(pid)?.text ?? '', 60)).join(', ')}`,
       ],
       relatedPromptIds: target ? target.prompts.slice(0, 10) : topPrompts,
+      ...(target ? { page: { url: target.url, own: false } } : {}),
       draft: community || video || complaints || shop ? undefined : { kind: 'outreach_email', params: { domain: o.domain, ...(target ? { url: target.url } : {}) } },
     });
   }
@@ -522,7 +552,7 @@ const OUTCOME_MIN_ANSWERS = 8;
  * What followed a recommendation marked done: brand visibility on its related prompts (every prompt when it has
  * none) over the 14 days before, and from that day on. Not proof of cause: other changes land in the same weeks.
  */
-function outcomeOf(project: Project, rec: Rec, doneAt: string): RecommendationOutcome {
+function outcomeOf(project: Project, rec: Rec, doneAt: string, pages: Map<string, CitedPage>): RecommendationOutcome {
   const doneDay = doneAt.slice(0, 10);
   const beforeFrom = new Date(Date.parse(`${doneDay}T00:00:00Z`) - OUTCOME_BEFORE_DAYS * 86_400_000).toISOString().slice(0, 10);
   const scoped = rec.relatedPromptIds.length > 0;
@@ -535,13 +565,33 @@ function outcomeOf(project: Project, rec: Rec, doneAt: string): RecommendationOu
   const before = window('day >= ? AND day < ?', [beforeFrom, doneDay]);
   const after = window('day >= ?', [doneDay]);
   const rate = (w: { n: number; b: number | null }) => (w.n ? Math.round(((w.b ?? 0) / w.n) * 10000) / 10000 : null);
+  // Citations: of the action's own page, else of the whole site. Only for work that can earn them.
+  const ownPage = rec.page?.own ? pageKey(rec.page.url) : null;
+  const cited = (where: string, days: string[]) =>
+    get<{ n: number }>(
+      `SELECT COUNT(DISTINCT response_id) n FROM citations WHERE project_id = ? AND retrieved = 0 AND ${where}${inPrompts}
+       AND ${ownPage === null ? "source_type = 'own'" : 'page_key = ?'}`,
+      [project.id, ...days, ...(scoped ? rec.relatedPromptIds : []), ...(ownPage === null ? [] : [ownPage])],
+    )?.n ?? 0;
+  let citations: RecommendationOutcome['citations'];
+  if ((rec.category === 'content' || rec.category === 'sources') && before.n && after.n && citationsComparable(beforeFrom)) {
+    const cb = cited('day >= ? AND day < ?', [beforeFrom, doneDay]);
+    const ca = cited('day >= ?', [doneDay]);
+    const margin = Math.hypot(marginPoints(cb, before.n) ?? 100, marginPoints(ca, after.n) ?? 100);
+    citations = {
+      scope: ownPage === null ? 'site' : 'page', before: cb / before.n, after: ca / after.n,
+      inconclusive: after.n < OUTCOME_MIN_ANSWERS || Math.abs(ca / after.n - cb / before.n) * 100 < margin,
+    };
+  }
+  const page = rec.page && !rec.page.own ? pages.get(rec.page.url) : undefined;
   const b = rate(before);
   const a = rate(after);
   const marginB = marginPoints(before.b ?? 0, before.n);
   const marginA = marginPoints(after.b ?? 0, after.n);
   const inconclusive = a === null || b === null || after.n < OUTCOME_MIN_ANSWERS || marginA === null || marginB === null
     || Math.abs(a - b) * 100 < Math.hypot(marginA, marginB);
-  return { doneAt, scope: scoped ? 'prompts' : 'all', before: b, after: a, answersBefore: before.n, answersAfter: after.n, inconclusive };
+  return { doneAt, scope: scoped ? 'prompts' : 'all', before: b, after: a, answersBefore: before.n, answersAfter: after.n, inconclusive,
+    ...(citations ? { citations } : {}), ...(rec.page && !rec.page.own ? { pageNamesBrand: page && page.readAt > doneAt ? pageNames(page, 'brand') : null } : {}) };
 }
 
 /** All recommendations for a project, with stored statuses, sorted (active first, then by priority). */
@@ -556,13 +606,13 @@ export async function listRecommendations(project: Project, ctx: DiagnosisContex
     });
   }
   const states = new Map(
-    all<{ rec_key: string; status: RecStatus; updated_at: string; snapshot_json: string | null }>(
+    all<State>(
       'SELECT rec_key, status, updated_at, snapshot_json FROM recommendation_state WHERE project_id = ?', [project.id]).map((s) => [s.rec_key, s]),
   );
   const statuses: Statuses = new Map([...states].map(([key, s]) => [key, s.status]));
   contentRules(ctx, statuses, recs);
   rivalPageRules(ctx, statuses, recs);
-  ownPageRules(ctx, recs);
+  ownPageRules(ctx, states, recs);
   technicalRules(ctx, project, recs);
   await crawlerRules(ctx, project, recs);
 
@@ -576,7 +626,7 @@ export async function listRecommendations(project: Project, ctx: DiagnosisContex
   return recs
     .map((r): Recommendation => {
       const s = states.get(r.key);
-      return s?.status === 'done' ? { ...r, status: 'done', outcome: outcomeOf(project, r, s.updated_at) } : { ...r, status: s?.status ?? 'open' };
+      return s?.status === 'done' ? { ...r, status: 'done', outcome: outcomeOf(project, r, s.updated_at, ctx.data.pages) } : { ...r, status: s?.status ?? 'open' };
     })
     .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.priority - a.priority || a.key.localeCompare(b.key));
 }
@@ -594,7 +644,7 @@ export async function setRecommendationStatus(project: Project, key: string, sta
     [project.id, key, status, now, status === 'done' ? JSON.stringify(snapshot) : null],
   );
   if (status === 'done') recordEvent(project.id, 'recommendation_done', `Done: ${rec.title}`);
-  return status === 'done' ? { ...snapshot, status, outcome: outcomeOf(project, snapshot, now) } : { ...snapshot, status };
+  return status === 'done' ? { ...snapshot, status, outcome: outcomeOf(project, snapshot, now, new Map()) } : { ...snapshot, status };
 }
 
 /** Moves an open (or never-touched) recommendation to in_progress — called when its draft is generated. */

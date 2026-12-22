@@ -233,6 +233,15 @@ function Outcome({ outcome: o }: { outcome: RecommendationOutcome }) {
           ? fmt(o.scope === 'prompts' ? P.outcome.prompts : P.outcome.all, { date: when, before: pct(o.before), after: pct(o.after), answers: num(o.answersAfter) })
           : fmt(P.outcome.noBaseline, { date: when })}
       </p>
+      {o.citations && (
+        <p>
+          {fmt(o.citations.scope === 'page' ? P.outcome.citedPage : P.outcome.citedSite, { before: pct(o.citations.before), after: pct(o.citations.after) })}
+          {o.citations.inconclusive && <span className="text-subtle"> {P.outcome.citedInconclusive}</span>}
+        </p>
+      )}
+      {o.pageNamesBrand !== undefined && (
+        <p>{o.pageNamesBrand === null ? P.outcome.pageNotReadYet : o.pageNamesBrand ? P.outcome.pageNamesYou : P.outcome.pageStillMissing}</p>
+      )}
       <p className="mt-0.5 text-xs text-subtle">{measured && o.inconclusive ? P.outcome.inconclusive : P.outcome.caveat}</p>
     </div>
   );

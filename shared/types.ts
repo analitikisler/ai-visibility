@@ -502,6 +502,13 @@ export interface RecommendationOutcome {
   answersAfter: number;
   /** True when there are too few answers since, or the change is inside the margin of error. */
   inconclusive: boolean;
+  /**
+   * Share (0..1) of the same answers that cite the brand's site, or with `scope: 'page'` the page the action was about.
+   * Absent for actions citations don't measure, and when how citations are counted changed in between.
+   */
+  citations?: { scope: 'site' | 'page'; before: number; after: number; inconclusive: boolean };
+  /** For a page on someone else's site: does it name the brand now? null until it was read again after `doneAt`. */
+  pageNamesBrand?: boolean | null;
 }
 
 export interface Recommendation {
@@ -517,6 +524,8 @@ export interface Recommendation {
   evidence: string[];
   relatedPromptIds: string[];
   draft?: { kind: DraftKind; params: Record<string, string> }; // "Generate with agent" button
+  /** The one page the action is about: on the brand's own site, or one that should name the brand. */
+  page?: { url: string; own: boolean };
   /** Only on recommendations marked done. */
   outcome?: RecommendationOutcome;
 }
@@ -704,6 +713,17 @@ export interface IntegrationInfo {
 // ---------- Reports ----------
 
 /** GET /api/projects/:id/report?days=7 */
+/** A page AI answers cite, and who it names. */
+export interface ReportPage {
+  url: string;
+  title: string;
+  domain: string;
+  competitorId: string | null;   // set for a page on a competitor's site
+  answers: number;               // answers citing it in the report's period
+  namesBrand: boolean | null;    // null = not read, or not readable
+  rivals: string[];              // competitors it names, most often first
+}
+
 export interface Report {
   project: Pick<Project, 'id' | 'name' | 'domain'>;
   generatedAt: string;
@@ -714,6 +734,8 @@ export interface Report {
   overview: Overview;
   diagnosis: Diagnosis;
   topRecommendations: Recommendation[];
+  /** Most-cited pages outside the brand's site; empty until pages have been read. */
+  pages: ReportPage[];
   crawlers: Pick<CrawlerOverview, 'totals' | 'byOperator'> | null;
 }
 

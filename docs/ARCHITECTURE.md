@@ -81,7 +81,7 @@ Common aggregate query params: `days` (default 30), `engine` (optional EngineId)
 
 **Insights, crawlers and reports**
 - `GET /projects/:id/diagnose` → Diagnosis
-- `GET /projects/:id/recommendations` → Recommendation[] (a done one carries `outcome`: brand visibility on its prompts over the 14 days before and since; it stays listed after its rule stops firing; actions about one page have a key per page, so finishing one brings up the next) · `PUT /projects/:id/recommendations/:key` ({status}) → Recommendation
+- `GET /projects/:id/recommendations` → Recommendation[] (a done one carries `outcome`: brand visibility on its prompts over the 14 days before and since; it stays listed after its rule stops firing; actions about one page have a key per page, so finishing one brings up the next; `outcome.citations` compares citations of the page or site, `outcome.pageNamesBrand` says whether the page names the brand since) · `PUT /projects/:id/recommendations/:key` ({status}) → Recommendation
 - `GET /projects/:id/drafts` → Draft[] · `POST /projects/:id/drafts` (DraftRequest) → Draft · `PUT|DELETE /drafts/:did`
 - `POST /projects/:id/audit` ({url?}) → AuditResult · `GET /projects/:id/audits/latest` → AuditResult | null · `GET /projects/:id/audits` → AuditResult[]
 - `GET /projects/:id/crawlers/overview` → CrawlerOverview · `GET /projects/:id/crawlers/events?limit&offset&agent&category&operator&path&days&verification` → Paged<BotEvent>

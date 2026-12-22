@@ -9,6 +9,7 @@ import { sourceDomainsFor } from '../src/data/sources.ts';
 import type { FetchResult } from '../src/audit/http.ts';
 import { computeDiagnosis, negativeThemes, type MentionRow } from '../src/services/diagnose.ts';
 import { citationsComparable, upgradeCitations } from '../src/services/citation-rule.ts';
+import { buildReport } from '../src/services/report.ts';
 import { createDraft } from '../src/services/drafts.ts';
 import { getOverview, getSources, listResponses } from '../src/services/monitor.ts';
 import { addCompetitors, createProject, getProject, listPrompts, updateProject } from '../src/services/projects.ts';
@@ -144,7 +145,7 @@ test('page facts become actions, lost-prompt sources and a matching email', asyn
   assert.match(outreach.title, /Get Echoly added to "10 best CRM tools"/);
   assert.match(outreach.evidence[0]!, /cited in 4 answers.*names (Rivalo and Otherly|Otherly and Rivalo), not Echoly/);
   assert.match(recs.find((r) => r.key.startsWith('rival-page:'))!.title, /Rivalo's "CRM guide"/);
-  assert.match(recs.find((r) => r.key === 'refresh-own-pages')!.evidence[0]!, /updated 2020-01-01/);
+  assert.match(recs.find((r) => r.key.startsWith('refresh-page:'))!.evidence[0]!, /updated 2020-01-01/);
 
   const lost = computeDiagnosis(p).diagnosis.lostPrompts[0]!;
   assert.deepEqual(lost.sources.find((s) => s.url === list), {
@@ -166,7 +167,7 @@ test('an own page that loses most of its citations is flagged; steady ones are n
   const steady = 'https://foxtro.example.com/pricing';
   for (let i = 0; i < 40; i++) answer(p, 'Foxtro.', [lostPage, steady], { day: daysAgo(40) });
   for (let i = 0; i < 40; i++) answer(p, 'Foxtro.', i < 4 ? [lostPage, steady] : [steady]);
-  const rec = (await listRecommendations(p)).find((r) => r.key === 'refresh-own-pages')!;
+  const rec = (await listRecommendations(p)).find((r) => r.key.startsWith('refresh-page:'))!;
   assert.equal(rec.evidence.length, 1);
   assert.match(rec.evidence[0]!, /guide.*cited in 10% of answers, down from 100%/);
 });
@@ -235,7 +236,7 @@ test('older citations are upgraded once, and counts across that day are not comp
   const own = 'https://kilony.example.com/guide';
   for (let i = 0; i < 25; i++) answer(p, 'Kilony.', [own], { day: daysAgo(40) });
   for (let i = 0; i < 25; i++) answer(p, 'Kilony.', []);
-  const losing = async () => (await listRecommendations(getProject(p.id)!)).some((r) => r.key === 'refresh-own-pages');
+  const losing = async () => (await listRecommendations(getProject(p.id)!)).some((r) => r.key.startsWith('refresh-page:'));
   assert.ok(await losing(), 'a real drop is reported');
   assert.equal(getOverview(p.id, { days: 30 })!.kpis.citations.delta, -25);
 
@@ -318,4 +319,57 @@ test('finishing or dismissing one page brings up the next on the same site', asy
   // A site dismissed as a whole (before actions were per page) stays dismissed.
   run("INSERT INTO recommendation_state (project_id, rec_key, status, updated_at) VALUES (?, 'outreach:mag.example', 'dismissed', ?)", [p.id, nowIso()]);
   assert.ok(!(await list()).some(([, status]) => status === 'open'));
+});
+
+test('each own page is its own action, and one done long ago can come back', async () => {
+  const p = newProject('Novembry');
+  const urls = ['a', 'b', 'c', 'd'].map((x) => `https://novembry.example.com/${x}`);
+  urls.forEach((url, i) => { for (let n = 0; n < 8 - i; n++) answer(p, 'Rivalo.', [url]); });
+  startPageReading(p, { fetcher: site(Object.fromEntries(urls.map((u) => [u, response(u, 200, html(`Own ${u.at(-1)}`, '<p>x</p>', '<meta property="article:modified_time" content="2020-01-01">'))]))).fetcher });
+  await pageReadingDone(p.id);
+  const list = async () => (await listRecommendations(p)).filter((r) => r.key.startsWith('refresh-page:')).map((r) => `${r.title.at(-2)} ${r.status}`);
+  assert.deepEqual(await list(), ['a open', 'b open', 'c open']);
+  const first = (await listRecommendations(p)).find((r) => r.title.includes('"Own a"'))!;
+  await setRecommendationStatus(p, first.key, 'done');
+  assert.deepEqual(await list(), ['b open', 'c open', 'd open', 'a done']);
+  run("UPDATE recommendation_state SET updated_at = ? WHERE rec_key = ?", [`${daysAgo(200)}T00:00:00.000Z`, first.key]);
+  assert.deepEqual(await list(), ['a open', 'b open', 'c open', 'a done']);
+});
+
+test('outcomes show citations of the page or site, and whether the page names the brand since', async () => {
+  const p = newProject('Oscarly');
+  const [own, mag] = ['https://oscarly.example.com/guide', 'https://mag.example/list'];
+  const fetcher = (body: string) => site({ [mag]: response(mag, 200, html('Best tools', body)),
+    [own]: response(own, 200, html('Guide', '<p>x</p>', '<meta property="article:modified_time" content="2020-01-01">')) }).fetcher;
+  for (let i = 0; i < 20; i++) answer(p, 'Rivalo.', i < 4 ? [mag, own] : [mag], { day: daysAgo(12) });
+  startPageReading(p, { fetcher: fetcher('<p>Rivalo</p>') });
+  await pageReadingDone(p.id);
+  const keys = (await listRecommendations(p)).filter((r) => /^(outreach|refresh-page):/.test(r.key)).map((r) => r.key);
+  assert.equal(keys.length, 2);
+  for (const key of keys) await setRecommendationStatus(p, key, 'done');
+  const doneAt = `${daysAgo(5)}T00:00:00.000Z`;
+  run('UPDATE recommendation_state SET updated_at = ? WHERE project_id = ?', [doneAt, p.id]);
+  run('UPDATE cited_pages SET fetched_at = ? WHERE project_id = ?', [`${daysAgo(9)}T00:00:00.000Z`, p.id]);
+  for (let i = 0; i < 20; i++) answer(p, 'Rivalo.', i < 16 ? [mag, own] : [mag]);
+  const outcome = async (kind: string) => (await listRecommendations(p)).find((r) => r.key.startsWith(kind))!.outcome!;
+  assert.deepEqual((await outcome('refresh-page')).citations, { scope: 'page', before: 0.2, after: 0.8, inconclusive: false });
+  assert.equal((await outcome('refresh-page')).pageNamesBrand, undefined);
+  assert.equal((await outcome('outreach')).citations!.scope, 'site');
+  assert.equal((await outcome('outreach')).pageNamesBrand, null, 'read before it was done');
+  startPageReading(p, { requested: true, fetcher: fetcher('<p>Rivalo, Oscarly</p>') });
+  await pageReadingDone(p.id);
+  assert.equal((await outcome('outreach')).pageNamesBrand, true);
+});
+
+test('the report lists the most-cited pages and who they name', async () => {
+  const p = newProject('Papaly');
+  const urls = ['a', 'b', 'c'].map((x) => `https://mag.example/${x}`);
+  for (let i = 0; i < 4; i++) answer(p, 'Rivalo.', [...urls, 'https://papaly.example.com/own', 'https://rivalo.example.org/x']);
+  assert.deepEqual((await buildReport(p, 7)).pages, [], 'nothing before pages are read');
+  startPageReading(p, { fetcher: site(Object.fromEntries(urls.map((u, i) => [u, response(u, 200, html(`Page ${u.at(-1)}`, i ? '<p>Rivalo</p>' : '<p>Rivalo, Papaly</p>'))]))).fetcher });
+  await pageReadingDone(p.id);
+  const r = await buildReport(p, 7);
+  assert.deepEqual(r.pages.map((x) => [x.title, x.namesBrand, x.rivals]), [['Page a', true, ['Rivalo']], ['Page b', false, ['Rivalo']], ['Page c', false, ['Rivalo']], ['rivalo.example.org', null, []]]);
+  assert.ok(r.highlights.includes('Papaly is named on 1 of the 3 independent pages AI cites most'));
+  assert.ok(r.risks.some((x) => x.startsWith('2 pages AI cites most name competitors but not Papaly, e.g. "Page b" on mag.example')));
 });

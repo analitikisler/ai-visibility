@@ -3,7 +3,7 @@
 // carries data-print="hide" and the brief always prints in the light theme.
 import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, ClipboardCopy, Download, FileDown, Play, Printer } from 'lucide-react';
-import type { Report } from '@shared/types';
+import type { Report, ReportPage } from '@shared/types';
 import { EmptyNoData, Logo } from '@/components/art';
 import { DriverBars } from '@/components/charts';
 import { useProject } from '@/components/layout';
@@ -223,6 +223,45 @@ function Engines({ r }: { r: Report }) {
   );
 }
 
+function Pages({ pages }: { pages: ReportPage[] }) {
+  const C = RC.pages;
+  const who = (p: ReportPage) => {
+    if (p.namesBrand === null) return <span className="text-subtle">{C.unread}</span>;
+    const names = [...(p.namesBrand ? [C.you] : []), ...p.rivals.slice(0, 3)];
+    return (
+      <>
+        {names.length ? names.join(', ') : C.nobody}
+        {!p.namesBrand && names.length > 0 && <span className="text-warn"> · {C.notYou}</span>}
+      </>
+    );
+  };
+  return (
+    <Table aria-label={RC.sections.pages} dense wrapperClassName="rounded-lg border border-border">
+      <THead>
+        <tr>
+          <Th>{C.page}</Th>
+          <Th num>{C.answers}</Th>
+          <Th>{C.names}</Th>
+        </tr>
+      </THead>
+      <TBody>
+        {pages.map((p) => (
+          <Tr key={p.url}>
+            <Td className="max-w-[360px]">
+              <a href={p.url} target="_blank" rel="noreferrer" className="block truncate font-medium text-text hover:underline">
+                {p.title}
+              </a>
+              <span className="block truncate font-mono text-xs text-subtle">{p.domain}</span>
+            </Td>
+            <Td num>{num(p.answers)}</Td>
+            <Td>{who(p)}</Td>
+          </Tr>
+        ))}
+      </TBody>
+    </Table>
+  );
+}
+
 function Brief({ r }: { r: Report }) {
   const { project, colors } = useProject();
   const ov = r.overview;
@@ -328,6 +367,14 @@ function Brief({ r }: { r: Report }) {
                 </li>
               ))}
             </ul>
+          </section>
+        )}
+
+        {r.pages.length > 0 && (
+          <section>
+            <H2>{RC.sections.pages}</H2>
+            <Pages pages={r.pages} />
+            <p className="mt-2 text-xs text-subtle">{RC.pages.note}</p>
           </section>
         )}
 

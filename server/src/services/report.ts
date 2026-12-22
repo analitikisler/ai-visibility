@@ -5,7 +5,7 @@ import { getCrawlerOverview, getReferralOverview, rangeFor } from '../crawlers/o
 import type { Project, Report } from '../../../shared/types.ts';
 import { getOverview } from './monitor.ts';
 import { computeDiagnosis, num, pct, plural, shortDate, signed } from './diagnose.ts';
-import { listRecommendations } from './recommendations.ts';
+import { listRecommendations, mostCitedPages } from './recommendations.ts';
 
 const round = (x: number) => Math.round(x);
 /** Whole points (integer points); changes under half a point count as flat. */
@@ -128,6 +128,16 @@ export async function buildReport(project: Project, days: number): Promise<Repor
   const s = ctx.brand.sent;
   if (s.mentions >= 5 && s.negative / s.mentions >= 0.15) bullet(false, 4, `${pct(s.negative / s.mentions)} of mentions are negative`);
 
+  // ---- cited pages: third-party ones that were read. A competitor's own site never names the brand, so it says nothing.
+  const cited = mostCitedPages(ctx.data, 40);
+  const read = cited.filter((p) => p.namesBrand !== null && !p.competitorId);
+  if (read.length >= 3) {
+    const naming = read.filter((p) => p.namesBrand).length;
+    const missing = read.filter((p) => !p.namesBrand && p.rivals.length);
+    if (naming) bullet(true, 7, `${B} is named on ${num(naming)} of the ${num(read.length)} independent pages AI cites most`);
+    if (missing.length) bullet(false, 3, `${plural(missing.length, 'page')} AI cites most ${missing.length === 1 ? 'names' : 'name'} competitors but not ${B}, e.g. "${clip(missing[0]!.title)}" on ${missing[0]!.domain}`);
+  }
+
   // ---- crawlers (AI agents only, same definition as the Crawlers page and Diagnose), referrals, technical
   if (crawler) {
     const t = crawler.totals.visits;
@@ -158,6 +168,7 @@ export async function buildReport(project: Project, days: number): Promise<Repor
     overview,
     diagnosis: ctx.diagnosis,
     topRecommendations: recs.filter((x) => x.status === 'open' || x.status === 'in_progress').slice(0, 5),
+    pages: cited.some((p) => p.namesBrand !== null) ? cited.slice(0, 8) : [],
     crawlers: crawler ? { totals: crawler.totals, byOperator: crawler.byOperator } : null,
   };
 }
