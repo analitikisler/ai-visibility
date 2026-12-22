@@ -2,6 +2,7 @@
 import './setup.ts';
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
+import { z } from 'zod';
 import { listAudits } from '../src/audit/index.ts';
 import { AI_AGENTS } from '../src/data/ai-agents.ts';
 import { AGENT_DESCRIPTIONS_TR } from '../src/data/ai-agents-tr.ts';
@@ -71,4 +72,13 @@ test('events and errors are translated where shown; unknown ones are left alone'
 
 test('every known agent has a Turkish description', () => {
   assert.deepEqual(AI_AGENTS.map((a) => a.id).filter((id) => !AGENT_DESCRIPTIONS_TR[id]), []);
+});
+
+test('validation reasons are translated, one by one', () => {
+  const Schema = z.object({ name: z.string().min(1), color: z.string().max(3), tier: z.enum(['a', 'b']), n: z.number().max(5) });
+  const messages = [...Schema.safeParse({ name: '', color: 'long', tier: 'c', n: 9 }).error!.issues, ...Schema.safeParse({}).error!.issues].map((i) => i.message);
+  assert.equal(messages.length, 8);
+  for (const m of messages) assert.notEqual(phraseTr(m), m, m);
+  assert.equal(phraseTr(messages.slice(0, 2).join('; ')), 'boş bırakılamaz; en fazla 3 karakter olabilir');
+  assert.equal(phraseTr(`Invalid input: name: ${messages[0]}; n: ${messages[3]}`), 'Geçersiz veri: name: boş bırakılamaz; n: en fazla 5 olabilir');
 });

@@ -10,7 +10,9 @@ export interface DraftFile {
 const slug = (s: string) =>
   s
     .toLowerCase()
+    .replace(/ı/g, 'i')
     .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 60) || 'draft';

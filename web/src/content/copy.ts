@@ -114,6 +114,13 @@ export const en = {
       serverError: '{engine} had a problem on its side. Try the check again later.',
       timeout: '{engine} didn’t answer in time. Try the check again later.',
       generic: '{engine} didn’t return an answer.',
+      budget: 'The monthly budget is used up, so {engine} wasn’t asked. Raise it in Workspace settings.',
+      empty: '{engine} returned an empty answer. Try the check again later.',
+      declined: '{engine} declined to answer this prompt.',
+      network: 'Couldn’t reach {engine}. Check the server’s internet connection, then try again.',
+      batch: '{engine} didn’t return a result for the batch check. Try the check again.',
+      promptDeleted: 'The prompt was deleted before {engine} answered.',
+      interrupted: 'The check was interrupted. Start it again.',
     },
 
     errors: {

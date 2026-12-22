@@ -38,6 +38,17 @@ export interface EngineErrorView {
   detail: string | null;
 }
 
+const OWN_ERRORS: [RegExp, keyof typeof copy.app.engineErrors][] = [
+  [/Monthly budget reached/, 'budget'],
+  [/Empty answer/, 'empty'],
+  [/Model declined to answer/, 'declined'],
+  [/Prompt was deleted before/, 'promptDeleted'],
+  [/Batch did not finish|No result returned for this prompt|Batch not found|did not return a batch name|Gemini batch (?:expired|cancelled)$/, 'batch'],
+  [/Request failed: (?:fetch failed|connection error|.*(?:ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN))/i, 'network'],
+  [/^Interrupted|server (?:was )?restart/i, 'interrupted'],
+  [/Request failed: (?:timed out|request timed out)[^:]*$/i, 'timeout'],
+];
+
 /**
  * Turns a raw engine/run error ("chatgpt: HTTP 401: { "error": { … } }" or "N of M jobs failed: …") into
  * Error copy: what happened in plain words first, codes in a detail line, never raw JSON.
@@ -51,6 +62,9 @@ export function describeEngineError(raw: string | null | undefined, engine?: Eng
   // Server stores "HTTP 401 · invalid_api_key — message"; older rows may hold raw JSON bodies.
   const code = /HTTP \d{3} · ([\w.-]+)/.exec(text)?.[1] ?? /"(?:code|type)"\s*:\s*"([^"]+)"/.exec(text)?.[1] ?? null;
   const E = copy.app.engineErrors;
+  // Texts this app writes itself: fully explained by the message, so they need no detail line.
+  const own = status ? null : (OWN_ERRORS.find(([re]) => re.test(text))?.[1] ?? null);
+  if (own) return { message: fmt(E[own], { engine: name }), detail: null };
   const key =
     status === 401 || status === 403 || /invalid_api_key|authentication|api key/i.test(text)
       ? E.keyRejected
