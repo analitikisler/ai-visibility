@@ -33,6 +33,8 @@ customer sites ──► /api/ingest, /api/collect, /px.js (public, no Access)
    - *Self-hosted* app **ai visibility public endpoints** — destinations `<hostname>/api/ingest`, `/api/collect`, `/px.js`, `/api/health`; policy action *Bypass* → *Everyone*.
    - From the **ai visibility** app copy the *Application Audience (AUD) tag*; the team domain is `https://<team>.cloudflareaccess.com`. Uncomment `ACCESS_AUD` and `ACCESS_TEAM_DOMAIN` in the `vars` of `wrangler.jsonc`, fill them in, then `npx wrangler deploy` again.
 
+10. **API for other tools** (optional, [docs/api.md](../../docs/api.md)): add `API_READ_KEY=` (and `API_MANAGE_KEY=` if a tool may start paid checks) to `.env`, each `openssl rand -hex 32`, and rerun `push-secrets.mjs`. In Zero Trust create a service token and add a policy to the **ai visibility** app: action *Service Auth*, include *Service Token*. The tool sends both. The Worker lets a service token through to `/api/v1` only.
+
 ## Day to day
 
 - **Scheduled checks** run on this hosted instance; a local `npm run dev` with the same keys doesn't run them (set `SCHEDULER=on` to override), so checks are never paid for twice.

@@ -1,12 +1,14 @@
 // ai visibility on Cloudflare: this Worker fronts a single Cloudflare Container running the Node server (see Dockerfile).
 //  - Static SPA files are served by Workers Static Assets (wrangler.jsonc); only /api/* and /px.js reach this code.
 //  - Workspace API calls must carry a valid Cloudflare Access login (Access protects the hostname at the edge; the JWT
-//    is checked again here so nothing reaches the app if Access is misconfigured — fails closed).
+//    is checked again here so nothing reaches the app if Access is misconfigured — fails closed). A service token (a
+//    machine) is let through to /api/v1 only, where the server asks for an API key as well.
 //  - Ingestion endpoints stay public so customer sites can report AI-crawler hits and AI referrals; each caller IP is
 //    rate-limited here at the edge (server hits need the project's secret ingest token, checked by the server).
 //  - A cron trigger every 5 minutes keeps the container awake, so its in-process scheduler and batch poller keep running.
 import { Container, getContainer } from '@cloudflare/containers';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { mayEnter } from './access.ts';
 
 // Bindings, vars and secret names come from wrangler.example.jsonc and .env.example (generated: worker-configuration.d.ts).
 declare global {
@@ -23,6 +25,8 @@ const PASS_THROUGH = [
   'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'PERPLEXITY_API_KEY', 'XAI_API_KEY', 'DEEPSEEK_API_KEY',
   // Encrypts keys saved in Workspace settings; it stays a Worker secret, so the R2 backup never holds it.
   'SECRETS_KEY',
+  // Keys of the API for other tools (docs/api.md); it is off without them.
+  'API_READ_KEY', 'API_MANAGE_KEY',
 ] as const;
 
 export class OvertContainer extends Container<Env> {
@@ -42,14 +46,14 @@ const isPublic = (path: string) =>
 
 let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
-async function hasAccessLogin(request: Request, env: Env): Promise<boolean> {
+async function hasAccessLogin(request: Request, env: Env, path: string): Promise<boolean> {
   if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return false;
   const token = request.headers.get('cf-access-jwt-assertion');
   if (!token) return false;
   jwks ??= createRemoteJWKSet(new URL(`${env.ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs`));
   try {
-    await jwtVerify(token, jwks, { issuer: env.ACCESS_TEAM_DOMAIN, audience: env.ACCESS_AUD });
-    return true;
+    const { payload } = await jwtVerify(token, jwks, { issuer: env.ACCESS_TEAM_DOMAIN, audience: env.ACCESS_AUD });
+    return mayEnter(path, payload);
   } catch {
     return false;
   }
@@ -71,9 +75,9 @@ export default {
     if (isPublic(url.pathname) && !(await withinEdgeLimit(url.pathname, request, env))) {
       return Response.json({ error: 'Too many requests — slow down and retry in a minute' }, { status: 429, headers: { 'retry-after': '60' } });
     }
-    if (!isPublic(url.pathname) && !(await hasAccessLogin(request, env))) {
+    if (!isPublic(url.pathname) && !(await hasAccessLogin(request, env, url.pathname))) {
       const configured = !!(env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD);
-      return Response.json({ error: configured ? 'Sign in through Cloudflare Access to use this workspace' : 'Access is not configured yet' }, { status: 403 });
+      return Response.json({ error: configured ? 'Sign in through Cloudflare Access to use this workspace (a service token opens /api/v1 only)' : 'Access is not configured yet' }, { status: 403 });
     }
     return overt(env).fetch(request);
   },

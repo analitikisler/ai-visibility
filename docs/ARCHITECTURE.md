@@ -41,6 +41,7 @@ Every feature works end-to-end in **simulated mode** and switches to **live mode
 | `server/src/data/**` | AI agent & referrer catalogs, industry source domains, prompt templates, sentiment lexicon |
 | `server/src/engines/**`, `server/src/analysis/**`, `server/src/lib/llm.ts` | Live adapters and the simulator; entity, position, sentiment and citation extraction; LLM helper for suggestions and drafts |
 | `server/src/services/{runs,scheduler,seed,projects,monitor}.ts`, `server/src/routes/{settings,projects,runs,monitor}.ts` | Checks, scheduling, demo seed, projects and monitor aggregates |
+| `server/src/routes/v1.ts`, `server/src/services/api-v1.ts`, `server/src/lib/api-keys.ts`, `docs/api.md` | `/api/v1`: the stable API for other tools, with its own keys. Change the contract first |
 | `server/src/audit/**`, `server/src/crawlers/**`, `server/src/services/{diagnose,recommendations,drafts,report}.ts`, `server/src/routes/{insights,audit,crawlers,ingest}.ts` | AI-readiness audit, crawler/referral ingestion, diagnosis, recommendations, drafts, reports |
 | `brand/**` | pointer to the ai brand guide (BRAND.md v1.1) and the design kit, copy deck |
 | `web/src/content/**` | Typed UI copy (`copy.ts`) |

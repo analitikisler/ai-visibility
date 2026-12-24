@@ -92,6 +92,10 @@ Each project has a public **site key** and a secret **ingest token** (Integratio
 - **Referral pixel** — `<script async src="https://<host>/px.js" data-key="<siteKey>"></script>` records visits arriving from AI assistants (no cookies, no visitor IPs stored). The site key in it can only report referral visits.
 - **IP verification** — send the client IP with each hit and it is checked against the IP ranges the agent's operator publishes (OpenAI, Anthropic, Google, Perplexity, Bing, Apple, …; fetched daily and cached in the database so restarts work offline): **verified**, **unverified** (no IP or no published list) or **spoofed** (the UA claims a bot its IP doesn't belong to). Spoofed hits stay in the visit log but count in no totals.
 
+## Connecting other tools (API)
+
+`/api/v1` lets another tool read a project's numbers and answers for any period, and, with a second key, set a project up and start a check. It is off until `API_READ_KEY` or `API_MANAGE_KEY` is set. The contract is in [docs/api.md](docs/api.md).
+
 ## Deploying
 
 Set `APP_USER` and `APP_PASSWORD` to protect the workspace with basic auth (health, ingestion and the pixel stay public). Without them the workspace only answers on loopback host names (localhost, 127.0.0.1) — to expose it on another host name without auth, list it in `ALLOWED_HOSTS=ai-visibility.internal.example.com` (comma-separated). Cross-site write requests are always refused (CSRF), and server-side fetches (audits, sitemap, onboarding suggestions) only reach public addresses. Data lives in `server/data/app.db` (`DATA_DIR` / `DB_PATH` to move it). `PORT` defaults to 4400. Set `SECRETS_KEY` (any long random string, e.g. `openssl rand -base64 32`) to encrypt the API keys and webhook URL saved in Workspace settings, so the database and its backups don't hold them in plain text; keys saved earlier are encrypted at the next start. Keep it outside the database: without it those keys read as unset and have to be entered again. Pages are served with a Content-Security-Policy that only runs the app's own scripts.

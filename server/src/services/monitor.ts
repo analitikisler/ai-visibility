@@ -15,7 +15,15 @@ import { marginPoints } from './stats.ts';
 import { BRAND_COLOR, getProject, listPrompts } from './projects.ts';
 import { latestRun } from './runs.ts';
 
-export interface AggFilter { days: number; engine?: EngineId; tier?: PromptTier }
+export interface AggFilter {
+  days: number;
+  /** Last day of the window ('YYYY-MM-DD', UTC). Default: today. */
+  to?: string;
+  engine?: EngineId;
+  tier?: PromptTier;
+  /** Only answers to prompts that are active now. */
+  activeOnly?: boolean;
+}
 
 interface Window { from: string; to: string }
 
@@ -24,8 +32,9 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const r4 = (n: number) => Math.round(n * 10000) / 10000;
 const ratio = (a: number, b: number) => (b > 0 ? a / b : 0);
 
-function windows(days: number): { cur: Window; prev: Window } {
-  return { cur: { from: daysAgo(days - 1), to: daysAgo(0) }, prev: { from: daysAgo(2 * days - 1), to: daysAgo(days) } };
+export function windows(days: number, to = daysAgo(0)): { cur: Window; prev: Window } {
+  const back = (n: number) => new Date(Date.parse(to) - n * 86_400_000).toISOString().slice(0, 10);
+  return { cur: { from: back(days - 1), to }, prev: { from: back(2 * days - 1), to: back(days) } };
 }
 
 function dayList(w: Window): string[] {
@@ -52,6 +61,10 @@ function scope(projectId: string, w: Window, f: Partial<AggFilter>, a: Alias = '
   if (f.tier) {
     parts.push(`${a}.prompt_id IN (SELECT id FROM prompts WHERE project_id = ? AND tier = ?)`);
     params.push(projectId, f.tier);
+  }
+  if (f.activeOnly) {
+    parts.push(`${a}.prompt_id IN (SELECT id FROM prompts WHERE project_id = ? AND active = 1)`);
+    params.push(projectId);
   }
   return { sql: parts.join(' AND '), params };
 }
@@ -229,7 +242,7 @@ function tierStats(projectId: string, w: Window, f: AggFilter): Overview['tiers'
 export function getOverview(projectId: string, f: AggFilter): Overview {
   const project = getProject(projectId);
   if (!project) throw Object.assign(new Error('Project not found'), { status: 404 });
-  const { cur, prev } = windows(f.days);
+  const { cur, prev } = windows(f.days, f.to);
   const curStats = periodStats(projectId, cur, f);
   const prevStats = periodStats(projectId, prev, f);
   const t = trends(project, cur, f);
@@ -257,7 +270,7 @@ export function getOverview(projectId: string, f: AggFilter): Overview {
 export function getPromptStats(projectId: string, f: AggFilter): PromptStat[] {
   const project = getProject(projectId);
   if (!project) throw Object.assign(new Error('Project not found'), { status: 404 });
-  const { cur } = windows(f.days);
+  const { cur } = windows(f.days, f.to);
   const s = scope(projectId, cur, f);
   const perEngine = all<{ pid: string; engine: EngineId; n: number; b: number; ps: number | null; pc: number; ss: number | null; sc: number }>(
     `SELECT r.prompt_id pid, r.engine, COUNT(*) n, SUM(r.brand_mentioned) b, SUM(r.brand_position) ps, COUNT(r.brand_position) pc,
@@ -310,7 +323,7 @@ export function getPromptStats(projectId: string, f: AggFilter): PromptStat[] {
 export function getSources(projectId: string, f: AggFilter): SourcesView {
   const project = getProject(projectId);
   const pages = project ? citedPages(project) : new Map<string, CitedPage>();
-  const { cur } = windows(f.days);
+  const { cur } = windows(f.days, f.to);
   const s = scope(projectId, cur, f, 'c');
   const from = `FROM citations c WHERE ${s.sql} AND c.retrieved = 0`;
   const domains = all<{ domain: string; st: SourceType; cid: string | null; n: number; resp: number; prompts: number; engines: string }>(
@@ -386,7 +399,12 @@ export interface ResponseQuery {
   promptId?: string; engine?: EngineId; runId?: string; mentioned?: boolean;
   /** true → only failed answers (error set); false → only successful ones. `mentioned` implies successful. */
   failed?: boolean;
-  days?: number; tier?: PromptTier; q?: string; citedDomain?: string; limit: number; offset: number;
+  days?: number;
+  /** First and last day ('YYYY-MM-DD', UTC), both included. */
+  from?: string; to?: string;
+  /** Only answers to prompts that are active now. */
+  activeOnly?: boolean;
+  tier?: PromptTier; q?: string; citedDomain?: string; limit: number; offset: number;
 }
 
 export function listResponses(projectId: string, q: ResponseQuery): Paged<AiResponse> {
@@ -405,6 +423,9 @@ export function listResponses(projectId: string, q: ResponseQuery): Paged<AiResp
   if (q.failed === true) parts.push('r.error IS NOT NULL');
   else if (q.failed === false || q.mentioned !== undefined) parts.push('r.error IS NULL');
   add('r.day >= ?', q.days === undefined ? undefined : daysAgo(q.days - 1));
+  add('r.day >= ?', q.from);
+  add('r.day <= ?', q.to);
+  if (q.activeOnly) parts.push('p.active = 1');
   add('p.tier = ?', q.tier);
   add('EXISTS (SELECT 1 FROM citations c WHERE c.response_id = r.id AND c.domain = ? AND c.retrieved = 0)', q.citedDomain);
   add("(r.text LIKE '%' || ? || '%' OR p.text LIKE '%' || ? || '%')", q.q);
