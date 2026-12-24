@@ -36,6 +36,7 @@ Errors are `{ "error": { "code", "message" } }`:
 | 403 | `read_only` | The read key was used for something that needs the manage key |
 | 404 | `not_found` | No such project, check or route |
 | 409 | `nothing_to_ask` | The project has no active questions |
+| 409 | `too_expensive` | The check is estimated to cost more than the `maxUsd` sent with it; nothing was asked |
 | 413 | `too_large` | The body is over 256 KB |
 | 429 | `too_many_requests` | Wait for `Retry-After` seconds |
 | 503 | `api_off` | No key is set on the server |
@@ -114,6 +115,8 @@ Competitors that are not in the list are removed; questions that are not in it a
 ### Starting a check
 
 `POST /projects/{id}/checks` asks every active question on every engine of the project, once a day at most: answers already collected today are reused. If a check is running, that one is returned. Live answers count towards the workspace's monthly budget, and stop when it is reached.
+
+Send `{ "maxUsd": 2 }` to refuse a check whose estimate is higher. The estimate uses list prices and typical answers, and does not subtract answers that will be reused, so the real cost can still differ. A check that is already running is refused by the same rule.
 
 ```jsonc
 { "id": "run_…", "projectId": "prj_…", "status": "running",      // queued | running | completed | failed

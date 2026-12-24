@@ -8,7 +8,7 @@ import { normalizeDomain } from '../analysis/citations.ts';
 import { dayOf } from '../db/index.ts';
 import { accessFor, apiIsOn, type ApiAccess } from '../lib/api-keys.ts';
 import { RateLimiter } from '../lib/rate-limit.ts';
-import { answersV1, checkV1, hasActiveQuestions, projectsV1, projectV1, setUpProject, summaryV1 } from '../services/api-v1.ts';
+import { answersV1, checkV1, fullCheckUsd, hasActiveQuestions, projectsV1, projectV1, setUpProject, summaryV1 } from '../services/api-v1.ts';
 import type { AggFilter } from '../services/monitor.ts';
 import { getProject } from '../services/projects.ts';
 import { getRun, startRun } from '../services/runs.ts';
@@ -111,9 +111,19 @@ app.put('/projects/by-ref/:ref', async (c) => {
   return c.json(projectV1(p), created ? 201 : 200);
 });
 
-app.post('/projects/:id/checks', (c) => {
+app.post('/projects/:id/checks', async (c) => {
   const p = project(c.req.param('id'));
   if (!hasActiveQuestions(p.id)) throw new ApiError(409, 'nothing_to_ask', 'The project has no active questions');
+  const text = await c.req.text();
+  let body: unknown = {};
+  try {
+    if (text) body = JSON.parse(text);
+  } catch {
+    throw new ApiError(400, 'bad_request', 'body: not valid JSON');
+  }
+  const { maxUsd } = parse(z.object({ maxUsd: z.number().min(0).optional() }), body);
+  const estimate = fullCheckUsd(p);
+  if (maxUsd !== undefined && estimate > maxUsd) throw new ApiError(409, 'too_expensive', `This check is estimated at $${estimate.toFixed(2)}, over the limit of $${maxUsd.toFixed(2)}`);
   return c.json(checkV1(startRun(p, { trigger: 'manual', mode: 'realtime' })), 202);
 });
 

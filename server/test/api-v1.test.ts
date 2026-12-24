@@ -2,10 +2,10 @@ import './setup.ts';
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { mayEnter } from '../../deploy/cloudflare/access.ts';
-import { daysAgo, get, run } from '../src/db/index.ts';
+import { daysAgo, get, run, setSetting } from '../src/db/index.ts';
 import v1 from '../src/routes/v1.ts';
 import { getOverview } from '../src/services/monitor.ts';
-import { createProject } from '../src/services/projects.ts';
+import { createProject, getProject } from '../src/services/projects.ts';
 
 const READ = 'r'.repeat(40);
 const MANAGE = 'm'.repeat(40);
@@ -143,4 +143,21 @@ test('guessing keys is slowed down without locking a real caller out', async () 
   for (let i = 0; i < 40; i++) last = (await call('GET', '/', 'y'.repeat(40))).status;
   assert.equal(last, 429);
   assert.equal((await call('GET', '/', READ)).status, 200);
+});
+
+test('a check over the limit sent with it asks nothing', async () => {
+  const p = (await call('PUT', '/projects/by-ref/limit', MANAGE, setup)).body;
+  const url = `/projects/${p.id}/checks`;
+  setSetting('OPENAI_API_KEY', 'not-a-key');
+  try {
+    assert.ok(getProject(p.id)!.engines.includes('chatgpt'));
+    const r = await call('POST', url, MANAGE, { maxUsd: 0 });
+    assert.deepEqual([r.status, r.body.error.code], [409, 'too_expensive']);
+    assert.equal(get<{ n: number }>('SELECT COUNT(*) n FROM runs WHERE project_id = ?', [p.id])!.n, 0);
+  } finally {
+    setSetting('OPENAI_API_KEY', null);
+  }
+  assert.equal((await call('POST', url, MANAGE, { maxUsd: -1 })).status, 400);
+  // Simulated answers cost nothing.
+  assert.equal((await call('POST', url, MANAGE, { maxUsd: 0 })).status, 202);
 });

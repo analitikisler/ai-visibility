@@ -4,6 +4,7 @@ import { all, get, run } from '../db/index.ts';
 import type { Competitor, EngineId, Kpi, NullableKpi, Project, Run } from '../../../shared/types.ts';
 import { engineDef, engineMode, engineModel, liveEngines } from '../engines/catalog.ts';
 import { typicalCostUsd } from '../engines/pricing.ts';
+import { costSettings } from './cost.ts';
 import { getOverview, getPromptStats, getSources, listResponses, windows, type AggFilter } from './monitor.ts';
 import {
   addCompetitors, createProject, createPrompts, deleteCompetitor, getProject, listProjects, listPrompts, updateCompetitor, updateProject, updatePrompt,
@@ -99,6 +100,13 @@ export function answersV1(p: Project, f: AggFilter, limit: number, offset: numbe
       sources: a.citations.filter((c) => !c.retrieved).map(({ url, title, domain }) => ({ url, title, domain })),
     })),
   };
+}
+
+/** What asking every active question once more would cost at list prices, before today's answers are reused. */
+export function fullCheckUsd(p: Project): number {
+  const questions = listPrompts(p.id).filter((q) => q.active).length;
+  const live = p.engines.filter((e) => !simulated(p, e));
+  return live.reduce((sum, e) => sum + questions * costSettings().samplesPerPrompt * typicalCostUsd(e, engineModel(e), { batch: false }), 0);
 }
 
 export function checkV1(r: Run) {
