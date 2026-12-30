@@ -24,6 +24,7 @@ import insights from './routes/insights.ts';
 import audit from './routes/audit.ts';
 import crawlers from './routes/crawlers.ts';
 import ingest from './routes/ingest.ts';
+import v1 from './routes/v1.ts';
 import { upgradeCitations } from './services/citation-rule.ts';
 import { toLang, withLang } from './lib/lang.ts';
 import { translateError } from './lib/phrases-tr.ts';
@@ -43,7 +44,7 @@ if (process.env.NODE_ENV !== 'production') app.use('/api/*', logger());
 
 // The interface's language: findings, actions and errors are written in it. Public endpoints stay in English.
 app.use('/api/*', async (c, next) => {
-  if (toLang(c.req.header('x-lang')) !== 'tr' || isPublic(c.req.path)) return next();
+  if (toLang(c.req.header('x-lang')) !== 'tr' || isPublic(c.req.path) || isApiV1(c.req.path)) return next();
   await withLang('tr', next);
   if (c.res.status >= 400 && c.res.headers.get('content-type')?.includes('application/json')) c.res = await translateError(c.res);
 });
@@ -58,19 +59,23 @@ app.use('/px.js', cors({ origin: '*' }));
 const isPublic = (path: string) =>
   path === '/api/health' || path === '/px.js' || path.startsWith('/api/ingest/') || path.startsWith('/api/collect/');
 
+// The API for other tools (docs/api.md) asks for its own bearer key in routes/v1.ts instead of the workspace's login,
+// and answers nobody without one. That also covers DNS rebinding: a browser page cannot know the key.
+const isApiV1 = (path: string) => path === '/api/v1' || path.startsWith('/api/v1/');
+
 // Optional workspace protection for deployments: set APP_USER + APP_PASSWORD.
 const APP_USER = process.env.APP_USER;
 const APP_PASSWORD = process.env.APP_PASSWORD;
 if (APP_USER && APP_PASSWORD) {
   const auth = basicAuth({ username: APP_USER, password: APP_PASSWORD, realm: 'ai visibility' });
-  app.use('*', (c, next) => (isPublic(c.req.path) ? next() : auth(c, next)));
+  app.use('*', (c, next) => (isPublic(c.req.path) || isApiV1(c.req.path) ? next() : auth(c, next)));
 } else {
   // Without auth the workspace answers only to loopback host names (plus ALLOWED_HOSTS), so a DNS-rebinding page
   // can't drive it from a victim's browser.
   const allowed = new Set((process.env.ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean));
   const LOOPBACK = /^(?:localhost|[\w-]+\.localhost|127(?:\.\d{1,3}){3}|\[::1\])$/;
   app.use('*', async (c, next) => {
-    if (isPublic(c.req.path)) return next();
+    if (isPublic(c.req.path) || isApiV1(c.req.path)) return next();
     const host = (c.req.header('host') ?? '').toLowerCase().replace(/:\d+$/, '');
     if (LOOPBACK.test(host) || allowed.has(host)) return next();
     return c.json({ error: `Host "${host.slice(0, 100)}" not allowed — set APP_USER/APP_PASSWORD to serve this workspace on a public host name (or list it in ALLOWED_HOSTS)` }, 403);
@@ -131,6 +136,7 @@ app.get('/api/health', (c) => c.json({ ok: true, version: '0.1.0', time: new Dat
 
 // Public (ingest) first, then app API.
 app.route('/', ingest);
+app.route('/api/v1', v1);
 app.route('/api', settings);
 app.route('/api', projects);
 app.route('/api', runs);

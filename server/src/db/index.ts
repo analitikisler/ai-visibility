@@ -41,6 +41,9 @@ ensureColumns('citations', { retrieved: 'INTEGER NOT NULL DEFAULT 0', page_key: 
 db.exec('CREATE INDEX IF NOT EXISTS idx_citations_page ON citations(project_id, page_key)');
 // Secret token for server-side ingestion (snippets, log shipping); the site key alone only admits referral beacons.
 ensureColumns('projects', { ingest_token: 'TEXT' });
+// The caller's own key for a project set up through /api/v1 (docs/api.md); NULL for the ones made in the workspace.
+ensureColumns('projects', { external_ref: 'TEXT' });
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_ref ON projects(external_ref) WHERE external_ref IS NOT NULL');
 // The recommendation as it read when it was marked done, so it stays listed (with its outcome) after its rule stops firing.
 ensureColumns('recommendation_state', { snapshot_json: 'TEXT' });
 ensureColumns('runs', {
